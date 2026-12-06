@@ -73,10 +73,49 @@ classified and recorded with provenance — no fabricated endpoints.
 
 ---
 
-## Phase 3 — API Endpoint Inventory & Validation — `NOT_STARTED`
+## Phase 3 — API Endpoint Inventory & Validation — `COMPLETE`
 
-**Objective:** per-source endpoint inventory (index/stream/embed), connectivity
-validation runs, verification_logs populated.
+**Objective:** identify the technical integration structure of every discovered
+source — protocol, request shape, authentication requirement, response schema,
+access requirement — each backed by evidence. Live inspection touches only
+PUBLIC_VERIFIED / AUTHORIZED_VERIFIED / UNKNOWN https endpoints, never with
+credential headers.
+
+| Task | Evidence |
+|------|----------|
+| Endpoint inventory engine | `src/lib/indonesia/endpoints.ts` `inventoryEndpoints` — classifies, optionally probes, persists metadata + evidence for every `api_endpoints` row |
+| Protocol classifier | `classifyProtocol` + `refineProtocol` — rest/graphql/websocket/hls/dash/webrtc/rtsp/mjpeg/json-feed/html/unknown from URL shape corrected by observed content-type |
+| API documentation parser | `inferApiVersion` (/v1 path markers), `extractParameters` (query keys), `inferResponseSchema` incl. tolerant truncated-JSON scanner |
+| Endpoint metadata collector | `inspectEndpoint` — single GET, capped 64KB body read, captures status/content-type/server/www-authenticate/rate-limit headers/final URL; bodies never persisted, only schema summaries |
+| Access classification engine | `accessRequirementFor` + `inferAuthMethod` — 6-class → access requirement mapping; 401/403/WWW-Authenticate evidence overrides expectation |
+| Evidence tracking | migration `0002_indonesia_endpoints.sql` — 13 new metadata columns + `endpoint_evidence` table (probe evidence append-only history, inference evidence deduped) |
+| API route | `GET /api/indonesia/endpoints` with ?protocol/?auth/?access/?source filters — live-verified 200 |
+| CLI | `tools/inventory-indonesia-endpoints.ts` — migrate+seed+inventory+report to `runs/indonesia-endpoints-latest.json`, exit 1 if any endpoint lacks evidence |
+
+**Live inventory run (2026-12-06):** 43 endpoints, 43 inspected, 0 policy violations,
+86 evidence rows written per run (173 total incl. history). Honest findings:
+**only 3/43 are real machine-readable REST APIs** (bali-satudata, tabanan, opencctv);
+32/43 are HTML portal pages — classified `html`, not inflated into "APIs";
+8/43 unreachable. Bali Satu Data live-captured: `rate_limit=x-ratelimit-limit=60`,
+response schema `{message,status,success,param,data}`, auth `none`, HTTP 200.
+opencctv 403 → auth `unknown` recorded, not guessed. tabanan HTTP 523 recorded
+as unreachable, not fabricated as working.
+
+**Acceptance criteria:**
+- [x] Endpoint inventory berfungsi — live run: 43/43 endpoints classified, exit 0
+- [x] Protocol classification tersedia — `byProtocol={"rest":3,"html":32,"unknown":8}` from real inspection
+- [x] Metadata tersimpan — 13 columns persisted; verified in DB (http_status, server, rate_limit, schema)
+- [x] Authentication requirement tercatat — `byAuthMethod={"none":33,"unknown":10}`; 401-challenge test proves WWW-Authenticate capture
+- [x] Access classification akurat — all 43 rows carry access_requirement derived from source class; RESTRICTED/EXPOSED never contacted (policy test asserts zero fetch calls)
+- [x] Evidence tersedia untuk setiap temuan — `withoutEvidence: 0` in API stats; CLI exits non-zero otherwise
+- [x] Tests berhasil — `endpoints.test.ts` 17/17; full suite 2061 passed; `bunx tsc --noEmit` clean
+
+**Known follow-ups (not blocking):** html-classified portals need per-portal
+integration-structure analysis (their internal JSON APIs) in Phase 4/5;
+websocket/webrtc/rtsp/mjpeg paths have classifier coverage but no live examples
+in the current inventory yet.
+
+---
 
 ## Phase 4 — Streaming Protocol Identification — `NOT_STARTED`
 
