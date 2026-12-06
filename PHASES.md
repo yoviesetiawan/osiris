@@ -117,10 +117,59 @@ in the current inventory yet.
 
 ---
 
-## Phase 4 — Streaming Protocol Identification — `NOT_STARTED`
+## Phase 4 — Data Extraction & Normalization — `COMPLETE`
+
+**Objective:** pipeline that turns discovery findings into validated, normalized,
+deduplicated, versioned, exportable dataset records. (Note: the user's Phase-4
+directive supersedes the earlier draft label "Streaming Protocol
+Identification" — streaming/feed work continues in the parallel Phase-5 feed
+engine, see migration 0004.)
+
+| Task | Evidence |
+|------|----------|
+| Ingestion pipeline | `src/lib/indonesia/pipeline.ts` `runPipeline` — map → normalize → validate → dedupe → version → ingest; CLI-verified on 3 formats |
+| Format parsers | `parseIngestFile` — `research-json` (object/array), `osiris-export` roundtrip, `csv` (RFC-4180 parser with quoted-field support); loose header mapping |
+| Organization normalization | `normalizeOrganization` — whitespace/NFC + standard abbreviations only (Pemkot/Pemkab/Pemprov/Dishub/Diskominfo); never invents detail |
+| Region normalization | `knownRegionKeys` + existing seed resolvers — full-name exact matching incl. Kota/Kabupaten disambiguation |
+| URL normalization | `normalizeUrl` — lowercase scheme/host, default-port strip, fragment/tracking-param removal, invalid → null (validation error, never silently dropped) |
+| Deduplication | `runPipeline` — id dedupe + cross-id normalized-URL dedupe, even in upsert mode; legacy re-import: 53/53 skipped |
+| Validation | `validateRecord` — required fields, schema enums, slug/date shapes, invalid/non-https URLs, non-public-with-indexUrl integrity, missing-region warning, freshness info |
+| Evidence & provenance | `source_evidence` written per ingest; warnings/errors travel in the pipeline result |
+| Versioning | migration `0003_indonesia_versions.sql` `source_changes` — compute pre-sync / write post-sync (FK-safe); live-verified on a DB copy: **100 field-level diffs** across 48 upserted records |
+| Import/export | CLI `tools/indonesia-pipeline.ts import/export/quality`; export = full-fidelity `osiris-cctv-export` (sources+endpoints+evidence/change counts), re-imports as clean duplicates |
+| Confidence scoring | `scoreConfidence` — documented 0–100 heuristic (base+evidence+verification+recency), reporting-only |
+| Data quality | `dataQualityReport` + `GET /api/indonesia/quality` — missing region / invalid URL / duplicate URL / no-evidence / freshness buckets / confidence distribution |
+
+**Live verification (real DB):** 70 sources, 43 endpoints, 71 evidence rows;
+0 invalid URLs, 0 uncontrolled duplicate URLs, 0 sources without evidence;
+7 province-level-only sources honestly flagged missing city granularity;
+27 never-verified sources honestly flagged. CSV import: inserted with version
+row. Upsert re-import tested on a throwaway copy only — legacy rows would
+downgrade two curated classifications, correctly NOT applied to the real DB.
+
+**Acceptance criteria:**
+- [x] Ingestion pipeline berjalan — CLI import/export/quality all exit 0 on live data
+- [x] Normalisasi berfungsi — org expansion + URL canonicalization asserted in tests and visible in version diffs
+- [x] Duplicate records ditangani — id + normalized-URL dedupe; 53/53 legacy skipped; quality report confirms 0 uncontrolled duplicates
+- [x] Invalid data terdeteksi — validation rejects errors before any write (test: nothing written on rejection)
+- [x] Data provenance tersimpan — evidence rows + `source_changes` audit trail with method attribution
+- [x] Import/export tersedia — 3 input formats + full-fidelity export with roundtrip test
+- [x] Database konsisten — FK-enforced versioning; migration applied cleanly incl. parallel 0004
+- [x] Automated tests berhasil — `pipeline.test.ts` 23/23; full suite **2099 passed**; tsc clean
+
+**Parallel-agent note:** a concurrent session is building the Phase-5 feed
+engine (migration `0004_indonesia_feeds.sql`, `CameraViewer.tsx` stream-type
+display). One typecheck-breaking line in their uncommitted file was minimally
+fixed (type assertion on the feed-label map) so the repo gate stays green;
+their feature work itself is untouched and uncommitted.
+
+---
+
+## Streaming Protocol Identification — folded into feed engine — `IN_PROGRESS` (parallel session)
 
 **Objective:** classify HLS/m3u8, MJPEG, JPEG snapshot, iframe, RTSP→proxyable;
 map which sources are browser-playable vs viewer-link-only (Banyuwangi pattern).
+Tracking: migration 0004 feed types + `cctv_feeds` table landed via parallel session.
 
 ## Phase 5 — Lawful Integration Layer — `NOT_STARTED`
 
