@@ -140,10 +140,12 @@ export function markerSize(zoom: number): number {
 /** From this zoom, vehicles that know their heading are drawn as arrows. */
 export const ARROW_ZOOM = 12;
 
-export function createTransitVehicleLayer(id: string): CustomLayerInterface & {
+export function createTransitVehicleLayer(id: string, opts: { sizeMul?: number; arrowZoom?: number } = {}): CustomLayerInterface & {
   /** The vehicles to draw: `count` records of TRANSIT_STRIDE floats. */
   setVehicles(data: Float32Array, count: number): void;
 } {
+  const sizeMul = opts.sizeMul ?? 1;
+  const arrowZoom = opts.arrowZoom ?? ARROW_ZOOM;
   let gl: WebGL2RenderingContext | null = null;
   let map: MlMap | null = null;
   let buffer: WebGLBuffer | null = null;
@@ -231,9 +233,9 @@ export function createTransitVehicleLayer(id: string): CustomLayerInterface & {
       gl.uniformMatrix4fv(u('u_projection_fallback_matrix'), false, proj.fallbackMatrix);
       gl.uniform2f(u('u_viewport'), gl.drawingBufferWidth, gl.drawingBufferHeight);
       const ratio = gl.drawingBufferWidth / Math.max(1, map.getCanvas().clientWidth);
-      gl.uniform1f(u('u_size'), markerSize(map.getZoom()) * ratio);
+      gl.uniform1f(u('u_size'), markerSize(map.getZoom()) * sizeMul * ratio);
       gl.uniform1f(u('u_bearing'), map.getBearing());
-      gl.uniform1f(u('u_arrows'), map.getZoom() >= ARROW_ZOOM ? 1 : 0);
+      gl.uniform1f(u('u_arrows'), map.getZoom() >= arrowZoom ? 1 : 0);
 
       const cornerLoc = gl.getAttribLocation(program, 'a_corner');
       gl.bindBuffer(gl.ARRAY_BUFFER, quad);

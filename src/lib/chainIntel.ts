@@ -251,6 +251,79 @@ async function collectBitcoin(address: string): Promise<RawWallet> {
   };
 }
 
+interface EtherscanTx {
+  hash?: string;
+  from?: string;
+  to?: string;
+  value?: string;
+  timeStamp?: string;
+  gasUsed?: string;
+  gasPrice?: string;
+  isError?: string;
+  txreceipt_status?: string;
+}
+
+async function fetchBlockscoutEthereumTransactions(base: string, address: string): Promise<TxSummary[]> {
+  const txs = await getJson(`${base}/addresses/${encodeURIComponent(address)}/transactions`, 25000);
+  const items = Array.isArray(txs.items) ? txs.items : [];
+  const lower = address.toLowerCase();
+  return items.map((t: any): TxSummary => {
+    const from = (t.from?.hash || '').toLowerCase();
+    const to = (t.to?.hash || '').toLowerCase();
+    const direction: TxSummary['direction'] =
+      from === lower && to === lower ? 'self' : from === lower ? 'out' : to === lower ? 'in' : 'unknown';
+    return {
+      hash: t.hash,
+      time: t.timestamp || null,
+      direction,
+      value: Number(t.value || 0) / 1e18,
+      counterparty: direction === 'out' ? t.to?.hash || null : t.from?.hash || null,
+      fee: t.fee?.value ? Number(t.fee.value) / 1e18 : undefined,
+      failed: t.status === 'error' || t.result === 'error',
+    };
+  });
+}
+
+async function fetchEtherscanTransactions(address: string, key: string): Promise<TxSummary[]> {
+  const params = new URLSearchParams({
+    chainid: '1',
+    module: 'account',
+    action: 'txlist',
+    address,
+    startblock: '0',
+    endblock: '99999999',
+    page: '1',
+    offset: String(TX_PAGE),
+    sort: 'desc',
+    apikey: key,
+  });
+  const data = await getJson(`https://api.etherscan.io/v2/api?${params}`, 25000);
+  if (data.status !== '1') {
+    const detail = typeof data.result === 'string' ? data.result : data.message || 'unknown error';
+    if (/no transactions found/i.test(detail)) return [];
+    throw new Error(`Etherscan ${detail}`);
+  }
+
+  const lower = address.toLowerCase();
+  return (Array.isArray(data.result) ? data.result : []).map((t: EtherscanTx): TxSummary => {
+    const from = (t.from || '').toLowerCase();
+    const to = (t.to || '').toLowerCase();
+    const direction: TxSummary['direction'] =
+      from === lower && to === lower ? 'self' : from === lower ? 'out' : to === lower ? 'in' : 'unknown';
+    const gasUsed = Number(t.gasUsed || 0);
+    const gasPrice = Number(t.gasPrice || 0);
+    return {
+      hash: t.hash || '',
+      time: t.timeStamp ? new Date(Number(t.timeStamp) * 1000).toISOString() : null,
+      direction,
+      value: Number(t.value || 0) / 1e18,
+      counterparty: direction === 'out' ? t.to || null : t.from || null,
+      fee: Number.isFinite(gasUsed) && Number.isFinite(gasPrice) ? (gasUsed * gasPrice) / 1e18 : undefined,
+      failed: t.isError === '1' || t.txreceipt_status === '0',
+    };
+  });
+}
+
 async function collectEthereum(address: string): Promise<RawWallet> {
   const base = 'https://eth.blockscout.com/api/v2';
   const info = await getJson(`${base}/addresses/${encodeURIComponent(address)}`);
@@ -271,30 +344,28 @@ async function collectEthereum(address: string): Promise<RawWallet> {
   if (info.has_beacon_chain_withdrawals) labels.push('Beacon chain withdrawals');
 
   const partial: string[] = [];
+  const sources = ['Blockscout'];
+  const etherscanKey = process.env.ETHERSCAN_API_KEY?.trim();
   let transactions: TxSummary[] = [];
   let txCount = 0;
-  try {
-    const txs = await getJson(`${base}/addresses/${encodeURIComponent(address)}/transactions`, 25000);
-    const items = Array.isArray(txs.items) ? txs.items : [];
-    txCount = items.length;
-    const lower = address.toLowerCase();
-    transactions = items.map((t: any): TxSummary => {
-      const from = (t.from?.hash || '').toLowerCase();
-      const to = (t.to?.hash || '').toLowerCase();
-      const direction: TxSummary['direction'] =
-        from === lower && to === lower ? 'self' : from === lower ? 'out' : to === lower ? 'in' : 'unknown';
-      return {
-        hash: t.hash,
-        time: t.timestamp || null,
-        direction,
-        value: Number(t.value || 0) / 1e18,
-        counterparty: direction === 'out' ? t.to?.hash || null : t.from?.hash || null,
-        fee: t.fee?.value ? Number(t.fee.value) / 1e18 : undefined,
-        failed: t.status === 'error' || t.result === 'error',
-      };
-    });
-  } catch (e) {
-    partial.push(`transaction history unavailable (${e instanceof Error ? e.message : 'error'})`);
+
+  if (etherscanKey) {
+    try {
+      transactions = await fetchEtherscanTransactions(address, etherscanKey);
+      txCount = transactions.length;
+      sources.push('Etherscan');
+    } catch (e) {
+      partial.push(`Etherscan transaction history unavailable (${e instanceof Error ? e.message : 'error'}); falling back to Blockscout`);
+    }
+  }
+
+  if (!transactions.length && !(etherscanKey && sources.includes('Etherscan'))) {
+    try {
+      transactions = await fetchBlockscoutEthereumTransactions(base, address);
+      txCount = transactions.length;
+    } catch (e) {
+      partial.push(`transaction history unavailable (${e instanceof Error ? e.message : 'error'})`);
+    }
   }
 
   let tokens: RawWallet['tokens'] = [];
@@ -336,34 +407,132 @@ async function collectEthereum(address: string): Promise<RawWallet> {
     transactions,
     labels,
     tokens,
-    sources: ['Blockscout'],
+    sources,
     partial,
   };
 }
 
+interface HeliusNativeTransfer {
+  fromUserAccount?: string;
+  toUserAccount?: string;
+  amount?: number;
+}
+
+interface HeliusTokenTransfer {
+  fromUserAccount?: string;
+  toUserAccount?: string;
+  mint?: string;
+  tokenAmount?: number;
+}
+
+interface HeliusTransaction {
+  signature?: string;
+  timestamp?: number;
+  fee?: number;
+  feePayer?: string;
+  err?: unknown;
+  nativeTransfers?: HeliusNativeTransfer[];
+  tokenTransfers?: HeliusTokenTransfer[];
+}
+
+function summarizeHeliusTransaction(tx: HeliusTransaction, address: string): TxSummary {
+  let received = 0;
+  let sent = 0;
+  let inboundCounterparty: string | null = null;
+  let outboundCounterparty: string | null = null;
+  let tokenIn = false;
+  let tokenOut = false;
+
+  for (const transfer of tx.nativeTransfers || []) {
+    const amount = Number(transfer.amount || 0) / 1e9;
+    if (transfer.toUserAccount === address) {
+      received += amount;
+      inboundCounterparty ||= transfer.fromUserAccount || null;
+    }
+    if (transfer.fromUserAccount === address) {
+      sent += amount;
+      outboundCounterparty ||= transfer.toUserAccount || null;
+    }
+  }
+
+  for (const transfer of tx.tokenTransfers || []) {
+    if (transfer.toUserAccount === address) {
+      tokenIn = true;
+      inboundCounterparty ||= transfer.fromUserAccount || null;
+    }
+    if (transfer.fromUserAccount === address) {
+      tokenOut = true;
+      outboundCounterparty ||= transfer.toUserAccount || null;
+    }
+  }
+
+  const hasIn = received > 0 || tokenIn;
+  const hasOut = sent > 0 || tokenOut || tx.feePayer === address;
+  const direction: TxSummary['direction'] = hasIn && hasOut
+    ? received >= sent ? 'in' : 'out'
+    : hasIn ? 'in'
+    : hasOut ? 'out'
+    : 'unknown';
+
+  return {
+    hash: tx.signature || '',
+    time: tx.timestamp ? new Date(tx.timestamp * 1000).toISOString() : null,
+    direction,
+    value: Math.abs(received - sent),
+    counterparty: direction === 'out' ? outboundCounterparty : direction === 'in' ? inboundCounterparty : null,
+    fee: typeof tx.fee === 'number' ? tx.fee / 1e9 : undefined,
+    failed: Boolean(tx.err),
+  };
+}
+
+async function fetchHeliusTransactions(address: string, key: string): Promise<TxSummary[]> {
+  const data = await getJson(
+    `https://api.helius.xyz/v0/addresses/${encodeURIComponent(address)}/transactions?api-key=${encodeURIComponent(key)}`,
+    25000
+  );
+  if (!Array.isArray(data)) throw new Error(data?.error || 'Helius returned no transaction list');
+  return data.slice(0, TX_PAGE).map((tx: HeliusTransaction) => summarizeHeliusTransaction(tx, address));
+}
+
 async function collectSolana(address: string): Promise<RawWallet> {
-  const url = 'https://api.mainnet-beta.solana.com';
+  const heliusKey = process.env.HELIUS_API_KEY?.trim();
+  const url = heliusKey
+    ? `https://mainnet.helius-rpc.com/?api-key=${encodeURIComponent(heliusKey)}`
+    : 'https://api.mainnet-beta.solana.com';
   const lamports = await rpc(url, 'getBalance', [address]);
   const balance = (Number(lamports?.value) || 0) / 1e9;
 
   const partial: string[] = [];
+  const sources = ['Solana JSON-RPC'];
   let transactions: TxSummary[] = [];
-  try {
-    const sigs = await rpc(url, 'getSignaturesForAddress', [address, { limit: 50 }], 20000);
-    transactions = (Array.isArray(sigs) ? sigs : []).map((s: any): TxSummary => ({
-      hash: s.signature,
-      time: s.blockTime ? new Date(s.blockTime * 1000).toISOString() : null,
-      // Signature listings carry no transfer legs; resolving direction and
-      // amounts needs a per-tx fetch, which the public RPC rate-limits hard.
-      direction: 'unknown',
-      value: 0,
-      counterparty: null,
-      failed: !!s.err,
-    }));
-  } catch (e) {
-    partial.push(`signature history unavailable (${e instanceof Error ? e.message : 'error'})`);
+
+  if (heliusKey) {
+    try {
+      transactions = await fetchHeliusTransactions(address, heliusKey);
+      sources.push('Helius');
+    } catch (e) {
+      partial.push(`Helius parsed history unavailable (${e instanceof Error ? e.message : 'error'}); falling back to public Solana signatures`);
+    }
   }
-  partial.push('Solana transfer amounts and counterparties require a keyed RPC provider (HELIUS_API_KEY)');
+
+  if (!transactions.length && !(heliusKey && sources.includes('Helius'))) {
+    try {
+      const sigs = await rpc(url, 'getSignaturesForAddress', [address, { limit: 50 }], 20000);
+      transactions = (Array.isArray(sigs) ? sigs : []).map((s: any): TxSummary => ({
+        hash: s.signature,
+        time: s.blockTime ? new Date(s.blockTime * 1000).toISOString() : null,
+        // Signature listings carry no transfer legs; resolving direction and
+        // amounts needs a per-tx fetch, which the public RPC rate-limits hard.
+        direction: 'unknown',
+        value: 0,
+        counterparty: null,
+        failed: !!s.err,
+      }));
+    } catch (e) {
+      partial.push(`signature history unavailable (${e instanceof Error ? e.message : 'error'})`);
+    }
+    partial.push('Solana transfer amounts and counterparties require a keyed RPC provider (HELIUS_API_KEY)');
+  }
 
   let tokens: RawWallet['tokens'] = [];
   try {
@@ -388,16 +557,25 @@ async function collectSolana(address: string): Promise<RawWallet> {
     partial.push('token accounts unavailable');
   }
 
+  const flow = transactions.length
+    ? {
+        total_in: transactions.filter(t => t.direction === 'in').reduce((s, t) => s + t.value, 0),
+        total_out: transactions.filter(t => t.direction === 'out').reduce((s, t) => s + t.value, 0),
+        net: 0,
+      }
+    : null;
+  if (flow) flow.net = flow.total_in - flow.total_out;
+
   return {
     balance,
     tx_count: transactions.length,
     // Same reasoning as Ethereum: a full page means more signatures remain.
     history_complete: transactions.length > 0 && transactions.length < TX_PAGE,
-    flow: null,
+    flow,
     transactions,
     labels: [],
     tokens,
-    sources: ['Solana JSON-RPC'],
+    sources,
     partial,
   };
 }

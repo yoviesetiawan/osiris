@@ -29,6 +29,56 @@ describe('GET /api/basemap without a tile server', () => {
   });
 });
 
+describe('GET /api/basemap with a shared OSIRIS deployment', () => {
+  const SHARED = 'https://shared.example/api/basemap';
+
+  beforeEach(() => {
+    vi.stubEnv('SHARED_BASEMAP_URL', 'https://shared.example/');
+  });
+
+  it('serves the shared style with every basemap URL pointed back at this copy', async () => {
+    const upstream = JSON.stringify({
+      sprite: `${SHARED}/sprite`,
+      glyphs: `${SHARED}/fonts/{fontstack}/{range}`,
+      sources: { protomaps: { tiles: [`${SHARED}/tiles/protomaps-20261125/{z}/{x}/{y}`] } },
+    });
+    const fetchMock = vi.fn(async () => new Response(upstream, { headers: { 'content-type': 'application/json' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await get('style');
+    expect(res.status).toBe(200);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe(`${SHARED}/style`);
+    const style = await res.json();
+    expect(style.sprite).toBe('https://www.osirisai.live/api/basemap/sprite');
+    expect(style.glyphs).toBe('https://www.osirisai.live/api/basemap/fonts/{fontstack}/{range}');
+    expect(style.sources.protomaps.tiles).toEqual(['https://www.osirisai.live/api/basemap/tiles/protomaps-20261125/{z}/{x}/{y}']);
+  });
+
+  it('relays tiles through the shared deployment’s basemap API', async () => {
+    const fetchMock = vi.fn(async () => new Response('tile', { headers: { 'content-type': 'application/x-protobuf' } }));
+    vi.stubGlobal('fetch', fetchMock);
+    const res = await get('tiles/protomaps-20261125/3/4/2');
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('tile');
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe(`${SHARED}/tiles/protomaps-20261125/3/4/2`);
+  });
+
+  it('relays fonts and sprites through the shared deployment’s basemap API', async () => {
+    const fetchMock = vi.fn(async () => new Response('asset'));
+    vi.stubGlobal('fetch', fetchMock);
+    expect((await get(`fonts/${encodeURIComponent('Open Sans Regular')}/0-255`)).status).toBe(200);
+    expect((await get('sprite@2x.json')).status).toBe(200);
+    expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toBe(`${SHARED}/fonts/Open%20Sans%20Regular/0-255`);
+    expect(String((fetchMock.mock.calls[1] as unknown[])[0])).toBe(`${SHARED}/sprite@2x.json`);
+  });
+
+  it('does not recurse when the shared address is this deployment', async () => {
+    vi.stubEnv('SHARED_BASEMAP_URL', 'https://www.osirisai.live');
+    vi.stubGlobal('fetch', vi.fn());
+    expect((await get('style')).status).toBe(503);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
 describe('GET /api/basemap with a tile server', () => {
   beforeEach(() => {
     vi.stubEnv('BASEMAP_URL', `${SERVER}/`);

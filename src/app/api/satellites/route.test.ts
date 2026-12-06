@@ -69,6 +69,39 @@ describe('GET /api/satellites', () => {
     expect(fetchMock.mock.calls.length).toBe(downloads);
   });
 
+
+  it('uses keyed N2YO as a small fallback when bulk TLE catalogues fail', async () => {
+    const previousKey = process.env.N2YO_API_KEY;
+    process.env.N2YO_API_KEY = 'test-n2yo-key';
+
+    try {
+      const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('api.n2yo.com/rest/v1/satellite/tle/')) {
+          expect(url).toContain('apiKey=test-n2yo-key');
+          const noradId = url.split('/tle/')[1].split('?')[0];
+          return Response.json({
+            info: { satname: `N2YO ${noradId}` },
+            tle: `1 ${noradId}${ISS_1.slice(7)}
+2 ${noradId}${ISS_2.slice(7)}`,
+          });
+        }
+        if (url.includes('db.satnogs.org')) return Response.json([]);
+        return new Response('', { status: 200 });
+      });
+      vi.stubGlobal('fetch', fetchMock);
+      const GET = await freshGet();
+
+      const body = await (await GET()).json();
+      expect(body.source).toContain('n2yo-keyed');
+      expect(body.total).toBe(5);
+      expect(body.satellites.map((sat: { noradId: string }) => sat.noradId)).toContain('25544');
+    } finally {
+      if (previousKey === undefined) delete process.env.N2YO_API_KEY;
+      else process.env.N2YO_API_KEY = previousKey;
+    }
+  });
+
   it('shares one catalogue refresh and one build between concurrent requests', async () => {
     const fetchMock = celestrak();
     vi.stubGlobal('fetch', fetchMock);

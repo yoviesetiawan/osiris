@@ -86,20 +86,55 @@ async function relay(url: string, contentType: string, cache: string): Promise<R
 
 const notFound = () => new NextResponse(null, { status: 404, headers: { 'Cache-Control': SHORT } });
 
+/** Another OSIRIS deployment's basemap, when this one has no tile server of its own. Accepts the deployment's root or its /api/basemap address. */
+function sharedBasemap(req: Request): string | null {
+  const raw = process.env.SHARED_BASEMAP_URL?.trim() ?? '';
+  if (!raw || raw.toLowerCase() === 'off' || !/^https?:\/\//i.test(raw)) return null;
+  const root = raw.replace(/\/+$/, '');
+  const candidate = /\/api\/basemap$/i.test(root) ? root : `${root}/api/basemap`;
+  try {
+    const url = new URL(candidate);
+    if (url.search || url.hash) return null;
+    const host = req.headers.get('host') ?? '';
+    // Pointing a deployment at itself would make every request recurse.
+    if (host && url.host.toLowerCase() === host.toLowerCase()) return null;
+    return `${url.origin}${url.pathname}`;
+  } catch {
+    return null;
+  }
+}
+
+/** The shared deployment's style, with its absolute URLs pointed back here so the browser keeps using this copy's proxy. */
+async function sharedStyle(req: Request, shared: string): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(`${shared}/style`, { cache: 'no-store', signal: AbortSignal.timeout(10_000) });
+  } catch {
+    return new NextResponse(null, { status: 502, headers: { 'Cache-Control': 'no-store' } });
+  }
+  if (!res.ok) return new NextResponse(null, { status: 502, headers: { 'Cache-Control': 'no-store' } });
+  const local = `${publicOrigin(req)}/api/basemap`;
+  return new NextResponse((await res.text()).replaceAll(shared, local), {
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
+  });
+}
+
 export async function GET(req: Request, { params }: { params: Promise<{ path: string[] }> }) {
   const path = (await params).path.map(part => { try { return decodeURIComponent(part); } catch { return ''; } });
   const server = process.env.BASEMAP_URL?.trim().replace(/\/+$/, '');
   const tileset = process.env.BASEMAP_TILESET?.trim() ?? '';
-  const configured = !!server && /^https?:\/\//.test(server) && TILESET.test(tileset);
+  const own = server && /^https?:\/\//.test(server) && TILESET.test(tileset) ? { server, tileset } : null;
+  const shared = own ? null : sharedBasemap(req);
 
-  if (!configured) {
+  if (!own && !shared) {
     return NextResponse.json(
       { error: 'No tile server is set up: set BASEMAP_URL and BASEMAP_TILESET (see .env.example).' },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
   if (path.length === 1 && path[0] === 'style') {
-    return new NextResponse(styleFor(publicOrigin(req), tileset, await tilesetMaxzoom(server, tileset)), {
+    if (shared) return sharedStyle(req, shared);
+    return new NextResponse(styleFor(publicOrigin(req), own!.tileset, await tilesetMaxzoom(own!.server, own!.tileset)), {
       headers: { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300, s-maxage=3600' },
     });
   }
@@ -109,17 +144,22 @@ export async function GET(req: Request, { params }: { params: Promise<{ path: st
     const [set, ...zxy] = rest;
     const [z, x, y] = zxy.map(n => (/^\d{1,8}$/.test(n) ? Number(n) : -1));
     if (!TILESET.test(set) || z < 0 || z > MAX_ZOOM || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) return notFound();
-    return relay(`${server}/${set}/${z}/${x}/${y}`, 'application/x-protobuf', YEAR);
+    const url = own ? `${own.server}/${set}/${z}/${x}/${y}` : `${shared}/tiles/${set}/${z}/${x}/${y}`;
+    return relay(url, 'application/x-protobuf', YEAR);
   }
   if (kind === 'fonts' && rest.length === 2) {
     const [stack, range] = rest;
     const m = /^(\d{1,5})-(\d{1,5})$/.exec(range);
     if (!FONTSTACK.test(stack) || !m || Number(m[1]) % 256 !== 0 || Number(m[2]) !== Number(m[1]) + 255 || Number(m[2]) > 65535) return notFound();
-    return relay(`${server}/font/${encodeURIComponent(stack)}/${range}`, 'application/x-protobuf', MONTH);
+    const url = own
+      ? `${own.server}/font/${encodeURIComponent(stack)}/${range}`
+      : `${shared}/fonts/${encodeURIComponent(stack)}/${range}`;
+    return relay(url, 'application/x-protobuf', MONTH);
   }
   if (kind && SPRITE.test(kind) && rest.length === 0) {
     const [, retina, ext] = SPRITE.exec(kind)!;
-    return relay(`${server}/sprite/osiris${retina ?? ''}.${ext}`, ext === 'png' ? 'image/png' : 'application/json', MONTH);
+    const url = own ? `${own.server}/sprite/osiris${retina ?? ''}.${ext}` : `${shared}/sprite${retina ?? ''}.${ext}`;
+    return relay(url, ext === 'png' ? 'image/png' : 'application/json', MONTH);
   }
   return notFound();
 }

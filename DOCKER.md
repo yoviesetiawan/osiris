@@ -111,7 +111,7 @@ metadata.
 
 Copy `.env.template` to `.env` and fill in only what you need.
 
-### What the code actually reads today
+### RECON scanner backend
 
 | Variable | Purpose | Required for |
 |----------|---------|--------------|
@@ -121,11 +121,11 @@ Copy `.env.template` to `.env` and fill in only what you need.
 Without `SCANNER_URL`/`SCANNER_KEY` the RECON endpoints return `503` and the
 rest of OSIRIS works normally. Generate a key with `openssl rand -hex 32`.
 
-### Optional keys (reserved / for higher rate limits)
+### Optional free-signup keys
 
-These are documented for completeness and forward-compatibility. The current
-data routes use **keyless** public feeds, so these are not consumed yet — set
-them only if you extend the relevant route or hit rate limits.
+The core feeds use keyless public sources. OpenSky and aisstream keys enable
+authenticated aviation/maritime feeds; FIRMS and N2YO are optional resilience
+fallbacks when their public bulk feeds cannot be reached.
 
 | Variable | Service | How to get it (all free) |
 |----------|---------|--------------------------|

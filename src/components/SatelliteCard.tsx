@@ -38,6 +38,12 @@ export interface SatelliteDetail {
   mission?: string;
   category?: string;
   noradId?: string;
+  /** UCS catalogue: who operates it, from which country, doing what. */
+  operator?: string;
+  owner?: string;
+  purpose?: string;
+  /** EO sensor spec when this is a known imaging bird (God's Eye bundle). */
+  sensor?: string;
   /** From the orbit reply; null until it lands or if the TLE gave no period. */
   periodMinutes?: number | null;
   /** Where it will be over the next minutes, from the orbit reply; what the card follows live. */
@@ -195,6 +201,26 @@ export default function SatelliteCard({ sat, onClose, onLive }: {
         <Field label="LONGITUDE" value={`${lng.toFixed(3)}°`} />
         <Field label="ORBIT" value={shell.label} color={accent} />
         <Field label="NORAD ID" value={sat.noradId || '—'} />
+        {sat.operator && (
+          <div className="col-span-2">
+            <Field label="OPERATOR" value={sat.operator} />
+          </div>
+        )}
+        {sat.owner && (
+          <div className="col-span-2">
+            <Field label="COUNTRY" value={sat.owner} />
+          </div>
+        )}
+        {sat.purpose && (
+          <div className="col-span-2">
+            <Field label="PURPOSE" value={sat.purpose} />
+          </div>
+        )}
+        {sat.sensor && (
+          <div className="col-span-2">
+            <Field label="SENSOR" value={sat.sensor} color={accent} />
+          </div>
+        )}
         <div className="col-span-2">
           <Field label="CLASS" value={shell.note} />
         </div>

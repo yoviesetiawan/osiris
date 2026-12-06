@@ -313,6 +313,17 @@ html:has(.docs-root) body {
   100% { background-position: 0 100vh; }
 }
 
+/* CCTV preview tiles: a slow drift so snapshot feeds read as live scenes
+   instead of static images — the upstream refreshes frames every ~18 s,
+   the pan keeps the tile breathing between them. */
+@keyframes cctv-drift {
+  0% { transform: scale(1.02) translate(0, 0); }
+  50% { transform: scale(1.09) translate(-1.2%, -0.8%); }
+  100% { transform: scale(1.02) translate(0, 0); }
+}
+
+.animate-cctv-drift { animation: cctv-drift 24s ease-in-out infinite; will-change: transform; }
+
 /* Ticker scroll — pure CSS, GPU-accelerated */
 @keyframes ticker-scroll {
   0% { transform: translateX(0); }

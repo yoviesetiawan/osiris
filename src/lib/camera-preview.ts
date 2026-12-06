@@ -67,11 +67,11 @@ export function freshen(url: string): string {
  * A snapshot is one still frame, so it has to be re-fetched to look live. MP4
  * clips are short and loop, so they go stale too, but re-pointing a `<video>`
  * restarts playback: doing that on the snapshot cadence would make every clip
- * stutter every 15 seconds, so they refresh far less often. HLS and MJPEG are
+ * stutter every 12 seconds, so they refresh far less often. HLS and MJPEG are
  * continuous streams and must never be re-pointed.
  */
 export function refreshInterval(kind: PreviewKind): number {
-  if (kind === 'jpg') return 15000;
+  if (kind === 'jpg') return 12000;
   if (kind === 'mp4') return 60000;
   return 0;
 }

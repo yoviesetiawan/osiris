@@ -203,20 +203,20 @@ editing the compose file.
 
 ### Environment Variables
 
-OSIRIS works **partially without any API keys** — all core feeds use public,
+OSIRIS works **without any API keys** — all core feeds use public,
 keyless sources. Copy [`.env.template`](.env.template) to `.env` and set only
-what you need:
+the optional keys whose extra coverage or rate limits you need:
 
 ```env
 # Published host port (container always listens on 3000). Default: 3000
 OSIRIS_PORT=3000
 
-# RECON scanner backend (the only vars the current code reads).
+# RECON scanner backend (optional; the backend is separate).
 # SCANNER_KEY must match the backend's OSIRIS_KEY — generate with: openssl rand -hex 32
 SCANNER_URL=
 SCANNER_KEY=
 
-# Optional, for higher rate limits / future sources (see DOCKER.md for signup links)
+# Optional, for extra coverage / higher rate limits (see DOCKER.md for signup links)
 FIRMS_API_KEY=                # NASA FIRMS  — firms.modaps.eosdis.nasa.gov/api/map_key/
 OPENSKY_CLIENT_ID=            # OpenSky OAuth2 (since Mar 2025) — opensky-network.org
 OPENSKY_CLIENT_SECRET=

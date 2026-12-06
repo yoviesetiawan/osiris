@@ -66,6 +66,9 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
     setError(false);
   }
   const [currentTime, setCurrentTime] = useState<string>('');
+  /* When the last JPEG frame actually arrived — snapshots are periodic, so
+     this is the honest freshness signal a 'LIVE' badge cannot give. */
+  const [lastFrameAt, setLastFrameAt] = useState<string | null>(null);
 
   useEffect(() => {
     const iv = setInterval(() => {
@@ -414,7 +417,7 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
                 src={imageUrl}
                 alt={camera.name}
                 className={`w-full h-full ${fullscreen ? 'object-contain' : 'object-cover'}`}
-                onLoad={() => setLoading(false)}
+                onLoad={() => { setLoading(false); setLastFrameAt(new Date().toISOString()); }}
                 onError={() => { setLoading(false); setError(true); }}
               />
             ) : null}
@@ -467,9 +470,17 @@ export function CameraCard({ camera, onClose, onLocate, fullscreen, onFullscreen
                 <div className="flex flex-col">
                   <span className="text-[9px] text-[var(--text-muted)] font-mono tracking-widest">FEED TYPE</span>
                   <span className="text-[9px] text-white font-mono tracking-widest uppercase">
-                    {view === 'offline' ? (gone ? 'WITHDRAWN' : 'OFFLINE') : watchLiveUrl ? 'SNAPSHOT' : externalOnly ? 'EXTERNAL' : resolvedEmbed ? 'YOUTUBE LIVE' : streamType}
+                    {view === 'offline' ? (gone ? 'WITHDRAWN' : 'OFFLINE') : watchLiveUrl ? 'SNAPSHOT' : externalOnly ? 'EXTERNAL' : resolvedEmbed ? 'YOUTUBE LIVE' : ({ jpg: 'JPEG SNAPSHOT', mjpeg: 'MJPEG STREAM', hls: 'HLS LIVE', mp4: 'MP4 CLIP', iframe: 'EMBED' } as Record<string, string>)[streamType as string] ?? streamType}
                   </span>
                 </div>
+                {streamType === 'jpg' && lastFrameAt && !error && !externalOnly && (
+                  <div className="flex flex-col border-l border-white/10 pl-4">
+                    <span className="text-[9px] text-[var(--text-muted)] font-mono tracking-widest">LAST FRAME</span>
+                    <span className="text-[9px] text-white font-mono tracking-widest">
+                      {lastFrameAt.split('T')[1].slice(0, 8)}Z
+                    </span>
+                  </div>
+                )}
                 <div className="flex flex-col border-l border-white/10 pl-4">
                   <span className="text-[9px] text-[var(--text-muted)] font-mono tracking-widest">STATUS</span>
                   {/* Nothing is being received locally for an external feed — don't claim otherwise. */}

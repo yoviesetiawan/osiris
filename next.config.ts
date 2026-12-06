@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  allowedDevOrigins: ['127.0.0.1', '100.114.70.98', 'mr100.tail88d25d.ts.net'],
   turbopack: {
     rules: {
       'maplibre-gl.mjs': {

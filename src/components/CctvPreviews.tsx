@@ -77,14 +77,20 @@ function ImageMedia({ cam: camera, onReady, onFail }: MediaProps) {
   const { kind, url } = camera.media;
   const every = refreshInterval(kind);
   const [src, setSrc] = useState(() => (every ? freshen(url) : url));
+  /* Snapshot upstreams (HCMC DoT ~18 s) pop frame-to-frame like a slideshow.
+     A fading top layer smooths the swap so the tile reads as a live scene. */
+  const [prev, setPrev] = useState<string | null>(null);
+  const [fading, setFading] = useState(false);
 
   useEffect(() => {
     if (!every) return;
     /* Staggered, so eight tiles do not all hit their origin on the same tick. */
     let interval: ReturnType<typeof setInterval> | undefined;
     const first = setTimeout(() => {
-      setSrc(freshen(url));
-      interval = setInterval(() => setSrc(freshen(url)), every);
+      setSrc(s => { setPrev(s); setFading(true); return freshen(url); });
+      interval = setInterval(() => {
+        setSrc(s => { setPrev(s); setFading(true); return freshen(url); });
+      }, every);
     }, every + Math.random() * 2000);
     return () => {
       clearTimeout(first);
@@ -93,17 +99,35 @@ function ImageMedia({ cam: camera, onReady, onFail }: MediaProps) {
   }, [url, every]);
 
   return (
-    /* eslint-disable-next-line @next/next/no-img-element -- remote camera frames, no loader */
-    <img
-      src={src}
-      alt={camera.name}
-      width={TILE_W}
-      height={IMG_H}
-      className={FIT}
-      onLoad={onReady}
-      onError={onFail}
-      draggable={false}
-    />
+    <>
+      {prev && (
+        /* eslint-disable-next-line @next/next/no-img-element -- remote camera frames, no loader */
+        <img
+          src={prev}
+          alt=""
+          width={TILE_W}
+          height={IMG_H}
+          className={`${FIT} absolute inset-0`}
+          draggable={false}
+          aria-hidden
+        />
+      )}
+      {/* eslint-disable-next-line @next/next/no-img-element -- remote camera frames, no loader */}
+      <img
+        src={src}
+        alt={camera.name}
+        width={TILE_W}
+        height={IMG_H}
+        className={`${FIT} ${prev ? 'absolute inset-0' : ''}`}
+        style={{ opacity: fading ? undefined : 1 }}
+        onLoad={e => {
+          if (fading) { setFading(false); setPrev(null); }
+          onReady();
+        }}
+        onError={onFail}
+        draggable={false}
+      />
+    </>
   );
 }
 
@@ -184,18 +208,51 @@ function VideoMedia({ cam: camera, onReady, onFail }: MediaProps) {
   );
 }
 
+/** Longer than a stalled manifest deserves; shorter than "stuck on LINKING". */
+const LINK_TIMEOUT_MS = 10_000;
+/** Before another attempt — upstream outages are usually minutes, not seconds. */
+const RETRY_AFTER_MS = 45_000;
+
+/** URLs that already failed this session. An <img> whose origin accepts the
+    connection but never answers fires neither onLoad nor onError, so without
+    this every re-selection of a dead camera would pay the whole link timeout
+    again before admitting it is dead. Entries drop when the camera recovers
+    or when a fresh page load forgets them — cheap enough for a session map. */
+const deadUrls = new Set<string>();
+
 function Tile({ cam: camera, onOpen }: { cam: PreviewCamera; onOpen: (cam: PreviewCamera) => void }) {
-  const [failed, setFailed] = useState(false);
+  /* Seed from the dead list: a camera that already failed starts at NO
+     SIGNAL instead of spinning through another LINKING cycle first. */
+  const [failed, setFailed] = useState(() => deadUrls.has(camera.media.url));
   const [loaded, setLoaded] = useState(false);
+  /* Bumping this remounts the media element for another attempt. */
+  const [attempt, setAttempt] = useState(0);
 
   /* No reset needed on the way in: each tile is keyed by camera id, so a slot
      changing hands remounts this component with fresh state. */
-  const onReady = useCallback(() => setLoaded(true), []);
-  const onFail = useCallback(() => setFailed(true), []);
+  const url = camera.media.url;
+  const onReady = useCallback(() => { deadUrls.delete(url); setLoaded(true); }, [url]);
+  const onFail = useCallback(() => { deadUrls.add(url); setFailed(true); }, [url]);
 
-  /* A camera that will not load is worse than no tile: it is a broken box
-     sitting over the map claiming to be a feed. */
-  if (failed) return null;
+  /* An upstream that answers but never delivers a frame (a 500-ing playlist,
+     a source the relay cannot reach) would otherwise spin on LINKING until
+     the decoder's own retry ladder runs out — much longer than it looks. */
+  useEffect(() => {
+    if (loaded || failed) return;
+    const t = setTimeout(() => setFailed(true), LINK_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [loaded, failed]);
+
+  /* A failed camera retries quietly: upstream outages are usually measured
+     in minutes, and the marker deserves its picture back when it returns. */
+  useEffect(() => {
+    if (!failed) return;
+    const t = setTimeout(() => {
+      setFailed(false);
+      setAttempt(n => n + 1);
+    }, RETRY_AFTER_MS);
+    return () => clearTimeout(t);
+  }, [failed]);
 
   return (
     <button
@@ -212,11 +269,13 @@ function Tile({ cam: camera, onOpen }: { cam: PreviewCamera; onOpen: (cam: Previ
           boxShadow: '0 6px 20px rgba(0,0,0,0.65)',
         }}
       >
-        <div className="h-full w-full transition-opacity duration-500" style={{ opacity: loaded ? 1 : 0 }}>
-          {VIDEO_KINDS.has(camera.media.kind)
-            ? <VideoMedia cam={camera} onReady={onReady} onFail={onFail} />
-            : <ImageMedia cam={camera} onReady={onReady} onFail={onFail} />}
-        </div>
+        {!failed && (
+          <div key={attempt} className="h-full w-full transition-opacity duration-500" style={{ opacity: loaded ? 1 : 0 }}>
+            {VIDEO_KINDS.has(camera.media.kind)
+              ? <VideoMedia cam={camera} onReady={onReady} onFail={onFail} />
+              : <ImageMedia cam={camera} onReady={onReady} onFail={onFail} />}
+          </div>
+        )}
 
         {/* Two cosmetic passes over the picture: scanlines, for the same CRT
             read the full viewer already has, and an inner vignette so a bright
@@ -247,6 +306,13 @@ function Tile({ cam: camera, onOpen }: { cam: PreviewCamera; onOpen: (cam: Previ
           <span className="font-mono text-[7px] tracking-[0.18em] text-white/75">LIVE</span>
         </div>
 
+        {failed && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 bg-black">
+            <span className="font-mono text-[7px] tracking-[0.25em] text-white/40">NO SIGNAL</span>
+            <span className="font-mono text-[6px] tracking-[0.18em]" style={{ color: cam(70) }}>UPSTREAM OFFLINE — RETRYING</span>
+          </div>
+        )}
+
         {/* Hover only: the tile is already a button, this says what it opens. */}
         <div
           className="pointer-events-none absolute right-1.5 top-1.5 flex items-center gap-1 bg-black/70 px-1 py-[1px] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -256,7 +322,7 @@ function Tile({ cam: camera, onOpen }: { cam: PreviewCamera; onOpen: (cam: Previ
           <span className="font-mono text-[7px] tracking-[0.18em]">OPEN</span>
         </div>
 
-        {!loaded && (
+        {!loaded && !failed && (
           <div className="absolute inset-0 overflow-hidden bg-black">
             <div
               className="absolute inset-x-0 h-8"

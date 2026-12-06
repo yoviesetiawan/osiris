@@ -1,5 +1,6 @@
 
 import { NextResponse } from 'next/server';
+import path from 'node:path';
 import { stealthFetch } from '@/lib/stealthFetch';
 import { propagateTLE } from '@/lib/orbit';
 
@@ -10,6 +11,57 @@ export const maxDuration = 60;
  * Fetches TLE data from multiple sources with fallbacks
  * Computes real-time positions using simplified SGP4
  */
+
+/* God's Eye reference bundles — UCS satellite catalogue (operator / owner /
+   purpose per NORAD id) and the EO imaging-sensor specs (matched by NORAD id
+   or name regex). Read once per process; a missing file just means no
+   enrichment. */
+interface UcsMeta { operator?: string; owner?: string; purpose?: string }
+interface SensorHit { label: string; sensor?: string; type?: string }
+/* Read synchronously, once per process: an await anywhere between the
+   freshBuild check and lastBuild being set would reopen the concurrent-build
+   race this route deliberately keeps closed. */
+let refData: { ucs: Map<string, UcsMeta>; sensors: { norad: Set<number>; re?: RegExp; hit: SensorHit }[] } | null | undefined;
+
+function loadRefData() {
+  if (refData !== undefined) return refData;
+  refData = null;
+  try {
+    const dir = path.join(process.cwd(), 'public', 'data');
+    const ucsJson = JSON.parse(readFileSync(path.join(dir, 'ucs-satellites.json'), 'utf8'));
+    const str = ucsJson.strings ?? {};
+    const ucs = new Map<string, UcsMeta>();
+    for (const r of ucsJson.records ?? []) {
+      const noradId = String(r[0]);
+      const operator = str.operator?.[r[1]];
+      const owner = str.operatorCountry?.[r[2]];
+      const purpose = str.purpose?.[r[3]];
+      ucs.set(noradId, {
+        operator: operator || undefined,
+        owner: owner || undefined,
+        purpose: purpose || undefined,
+      });
+    }
+    const sensorsJson = JSON.parse(readFileSync(path.join(dir, 'imaging-sensors.json'), 'utf8'));
+    const sensors = (sensorsJson.entries ?? []).map((e: any) => ({
+      norad: new Set<number>(e.match?.norad ?? []),
+      re: e.match?.nameRegex ? new RegExp(e.match.nameRegex, 'i') : undefined,
+      hit: { label: e.label, sensor: e.sensor, type: e.type } as SensorHit,
+    }));
+    refData = { ucs, sensors };
+  } catch {
+    refData = null;
+  }
+  return refData;
+}
+
+const sensorFor = (ref: NonNullable<typeof refData>, noradId: string, name: string): SensorHit | undefined => {
+  const n = Number(noradId);
+  for (const s of ref.sensors) {
+    if (s.norad.has(n) || (s.re && s.re.test(name))) return s.hit;
+  }
+  return undefined;
+};
 
 // Mission classification by NORAD name keywords
 const MISSION_CLASSIFY: Record<string, { mission: string; color: string }> = {
@@ -179,6 +231,39 @@ function parseTLEText(text: string): { name: string; line1: string; line2: strin
   return sats;
 }
 
+const N2YO_FALLBACK_TARGETS = [
+  ['25544', 'ISS (ZARYA)'],
+  ['48274', 'CSS (TIANHE)'],
+  ['20580', 'HST'],
+  ['43013', 'NOAA 20'],
+  ['43689', 'SENTINEL-3B'],
+] as const;
+
+/**
+ * N2YO is per-object rather than a bulk catalogue, so it is not a replacement
+ * for CelesTrak. When both bulk sources fail, a few keyed high-interest TLEs
+ * are still better than the hard-coded emergency ISS orbit.
+ */
+async function fetchN2yoFallback(): Promise<{ name: string; line1: string; line2: string }[]> {
+  const key = process.env.N2YO_API_KEY?.trim();
+  if (!key) return [];
+
+  const results = await Promise.allSettled(N2YO_FALLBACK_TARGETS.map(async ([noradId, fallbackName]) => {
+    const res = await fetch(`https://api.n2yo.com/rest/v1/satellite/tle/${noradId}?apiKey=${key}`, {
+      signal: AbortSignal.timeout(8000),
+      cache: 'no-store',
+      headers: { 'Accept': 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const [line1, line2] = String(data?.tle || '').split(/\r?\n/).map((line: string) => line.trim());
+    if (!line1?.startsWith('1 ') || !line2?.startsWith('2 ')) return null;
+    return { name: String(data?.info?.satname || fallbackName), line1, line2 };
+  }));
+
+  return results.flatMap(result => result.status === 'fulfilled' && result.value ? [result.value] : []);
+}
+
 async function fetchCelesTrakGroup(url: string): Promise<{ name: string; line1: string; line2: string }[]> {
   try {
     const res = await fetch(url, {
@@ -296,6 +381,28 @@ async function refreshCatalogue(nowTime: number): Promise<string> {
       console.error('SatNOGS fetch error:', err);
     }
   }
+
+  // Last keyed fallback: N2YO only exposes per-object TLEs, so use it for a
+  // small high-interest set when every bulk catalogue source has failed.
+  if (allSats.length < 500) {
+    try {
+      const n2yoSats = await fetchN2yoFallback();
+      if (n2yoSats.length > 0) {
+        const seen = new Set(n2yoSats.map(sat => sat.line1.substring(2, 7).trim()));
+        const merged = [
+          ...n2yoSats,
+          ...globalCachedSats.filter(sat => !seen.has(sat.line1?.substring(2, 7).trim())),
+        ];
+        globalCachedSats = merged;
+        globalCacheTime = nowTime;
+        allSats = merged;
+        source = `n2yo-keyed (${n2yoSats.length} live, ${merged.length - n2yoSats.length} cached)`;
+        saveToDisk(merged);
+      }
+    } catch (err) {
+      console.error('N2YO fetch error:', err);
+    }
+  }
   return source;
 }
 
@@ -323,6 +430,7 @@ export async function GET() {
     }
 
     // No artificial cap — propagate all satellites, MapLibre handles it fine
+    const ref = loadRefData();
     const satellites = [];
     for (const sat of allSats) {
       const pos = propagateSGP4Simple(sat.line1, sat.line2);
@@ -344,6 +452,10 @@ export async function GET() {
       else if (m === 'Military Recon' || m === 'NRO Classified' || m === 'SIGINT' || m === 'Early Warning' || m === 'Russian Military' || m === 'Chinese Recon' || m === 'SAR Imaging') category = 'military';
       else if (m === 'Space Station' || m === 'Space Telescope') category = 'science';
 
+      const noradId = sat.line1.substring(2, 7).trim();
+      const ucs = ref?.ucs.get(noradId);
+      const sensorHit = ref ? sensorFor(ref, noradId, sat.name) : undefined;
+
       satellites.push({
         name: sat.name,
         lat: pos.lat,
@@ -352,7 +464,11 @@ export async function GET() {
         mission: classification.mission,
         color: classification.color,
         category,
-        noradId: sat.line1.substring(2, 7).trim(),
+        noradId,
+        ...(ucs?.operator || sensorHit ? { operator: ucs?.operator ?? sensorHit?.label } : {}),
+        ...(ucs?.owner ? { owner: ucs.owner } : {}),
+        ...(ucs?.purpose || sensorHit?.type ? { purpose: ucs?.purpose ?? sensorHit?.type } : {}),
+        ...(sensorHit ? { sensor: [sensorHit.label, sensorHit.sensor].filter(Boolean).join(' · ') } : {}),
       });
     }
 
