@@ -171,33 +171,85 @@ their feature work itself is untouched and uncommitted.
 map which sources are browser-playable vs viewer-link-only (Banyuwangi pattern).
 Tracking: migration 0004 feed types + `cctv_feeds` table landed via parallel session.
 
-## Phase 5 — Lawful Integration Layer — `NOT_STARTED`
+## Phase 5 — API Validation & Connectivity Testing — `COMPLETE`
+
+**Objective:** validate connectivity of registered endpoints — DNS, TLS, HTTP
+status, response time, content type, structure, auth requirements, rate limits —
+with safe scheduling, retry policy, result history, and a validation dashboard.
+
+**Evidence:**
+- `migrations/0005_indonesia_health.sql` — `endpoint_health_checks` append-only
+  history + health columns on `api_endpoints`
+- `src/lib/indonesia/health.ts` — connectivity validator: DNS resolution, TLS
+  certificate inspection (issuer/expiry/days-remaining), timed HTTP probe,
+  response-structure validation, auth-scheme capture (never bypass), rate-limit
+  header capture; `classifyStatus` — nine-value enum (ONLINE, OFFLINE, DEGRADED,
+  UNAUTHORIZED, FORBIDDEN, RATE_LIMITED, TIMEOUT, INVALID_RESPONSE, UNKNOWN);
+  `runValidation` — host-grouped scheduler: same host serialized, cross-host
+  parallel, per-host backoff for the rest of the run after a 429, single retry
+  only on network failure (never after an HTTP answer); RESTRICTED /
+  EXPOSED_UNVERIFIED endpoints never contacted
+- `tools/validate-indonesia-endpoints.ts` — CLI with per-endpoint table,
+  status summary, JSON report under `runs/`
+- `GET /api/indonesia/health` — health matrix + per-endpoint history;
+  `/indonesia/health` — server-rendered validation dashboard
+- Live sweep evidence (`runs/indonesia-health-latest.json`): **43/43 endpoints
+  validated** — 33 ONLINE, 6 TIMEOUT, 2 OFFLINE, 1 FORBIDDEN, 1 DEGRADED —
+  dead endpoints recorded as dead, TLS expiry captured per host (two certs
+  expire within 20 days — operationally flagged), retries=8 network-only
+- Runtime hardening found by the sweep itself: DNS/TLS/body-sampling probes
+  now race explicit deadlines after DROP-firewalled hosts stalled the first
+  run — proven by TIMEOUT rows classifying at the timeout ceiling instead of
+  hanging
+
+**Acceptance criteria:**
+- [x] Validator berjalan — `health.test.ts` 11/11; live run writes real history rows
+- [x] Status endpoint dapat diperbarui — `health_status` columns updated per run; uptime ratio accumulates (test: 2 runs → 50%)
+- [x] Timeout ditangani — abort → TIMEOUT classification test; TLS probe has its own socket timeout
+- [x] Retry tidak membebani server — max 1 retry, network-failure only, host backoff after 429 (test: second same-host endpoint gets attempts=0)
+- [x] History tersimpan — append-only `endpoint_health_checks`; history API per endpoint
+- [x] Public API validation berhasil diuji — 43/43 inventoried endpoints validated live, JSON report + DB history
+- [x] Tests berhasil — full suite 2122 passed / 27 skipped; tsc clean
+
+**Bun-native media layer (directive addendum):**
+- `src/lib/mjpeg-relay.ts` + `src/app/api/cctv/mjpeg/route.ts` — MJPEG relay:
+  incremental multipart parsing (correct boundary handling across arbitrary
+  chunk splits), JPEG magic validation per frame, re-framed clean output,
+  at most one frame in memory, upstream cancelled when the client leaves;
+  SSRF guard + host allowlist (env-configured, empty until streams are
+  verified — no fabricated hosts) + per-IP concurrency/rate caps
+- JPEG snapshot path pre-existing and verified: `/api/cctv/frame` +
+  `/api/cctv/proxy` (magic-byte validation, caching, timeouts, SSRF allowlist)
+- HLS path pre-existing: `/api/cctv/stream` + hls.js viewer; `CameraViewer.tsx`
+  renders JPEG/MJPEG/HLS — unchanged, unbroken
+
+## Phase 6 — Lawful Integration Layer — `NOT_STARTED`
 
 **Objective:** wire PUBLIC_VERIFIED/AUTHORIZED_VERIFIED sources into the existing
 `/api/cctv` camera pipeline (fetchers, generated catalogues, proxy rules).
 
-## Phase 6 — Mapping Dashboard — `NOT_STARTED`
+## Phase 7 — Mapping Dashboard — `NOT_STARTED`
 
 **Objective:** Indonesia-focused dashboard view: source coverage by province,
 access-class breakdown, verified/unverified status, honest coverage stats —
 responsive, no dummy data.
 
-## Phase 7 — Automated Monitoring — `NOT_STARTED`
+## Phase 8 — Automated Monitoring — `NOT_STARTED`
 
 **Objective:** scheduled re-verification (probe → verification_logs), change
 detection on index endpoints, INACTIVE promotion on sustained failure.
 
-## Phase 8 — Reporting & Export — `NOT_STARTED`
+## Phase 9 — Reporting & Export — `NOT_STARTED`
 
 **Objective:** coverage reports per province/class, GeoJSON export of verified
 sources, audit trail export from discovery/verification logs.
 
-## Phase 9 — Hardening & Data Quality — `NOT_STARTED`
+## Phase 10 — Hardening & Data Quality — `NOT_STARTED`
 
 **Objective:** input validation on registry writes, rate-limit-aware probing,
 secret handling audit, dedupe/merge tooling for sources, backup/restore of DB.
 
-## Phase 10 — National Rollout & Operations — `NOT_STARTED`
+## Phase 11 — National Rollout & Operations — `NOT_STARTED`
 
 **Objective:** deployment wiring (Docker volume for `data/`, env config),
 runbook, coverage statement generated strictly from verified data — no national
