@@ -30,7 +30,7 @@ describe('GET /api/mapillary/[...tile]', () => {
 
   it('streams the upstream MVT with the token injected', async () => {
     vi.stubEnv('MAPILLARY_ACCESS_TOKEN', 'secret-key');
-    const spy = vi.fn(async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+    const spy = vi.fn(async (_url: any, _init?: any) => new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
     vi.stubGlobal('fetch', spy);
     const res = await (await freshGET('./[...tile]/route'))(req(), ctx(['10', '520', '353']));
     expect(res.status).toBe(200);

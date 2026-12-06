@@ -4,6 +4,7 @@ import { useState, useRef, useEffect, useCallback, useId } from 'react';
 import { Loader2, Navigation, Route, Search, SearchX, X } from 'lucide-react';
 import { searchPlaces, type GeoResult } from '@/lib/geosearch';
 import { forgetRecent, loadRecent, rememberPlace, type RecentPlace } from '@/lib/recent-places';
+import type { EntityHit } from '@/lib/entity-search';
 import { Key, PlaceRow, type PlaceLike } from './places';
 
 /* ═══════════════════════════════════════════════════════════════
@@ -18,6 +19,8 @@ import { Key, PlaceRow, type PlaceLike } from './places';
 interface Hit extends PlaceLike {
   /** How close to fly. */
   zoom: number;
+  /** Set when the row is a live map entity rather than a geocoder place. */
+  entity?: EntityHit;
 }
 
 interface SearchBarProps {
@@ -30,6 +33,10 @@ interface SearchBarProps {
   onDirections?: (place: PlaceLike) => void;
   /** Inside another container (the phone drawer): no frame of its own. */
   embedded?: boolean;
+  /** Search the entities the map has loaded (cameras, bases, quakes, …). */
+  entitySearch?: (query: string) => EntityHit[];
+  /** An entity row was picked: fly to it and let the page do more (open the camera, …). */
+  onEntityPick?: (hit: EntityHit) => void;
 }
 
 /** How close to fly for each kind of place. */
@@ -53,7 +60,7 @@ const parseCoords = (s: string): { lat: number; lng: number } | null => {
   return lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180 ? { lat, lng } : null;
 };
 
-export default function SearchBar({ onLocate, center = null, onClose, onDirections, embedded = false }: SearchBarProps) {
+export default function SearchBar({ onLocate, center = null, onClose, onDirections, embedded = false, entitySearch, onEntityPick }: SearchBarProps) {
   const [value, setValue] = useState('');
   const [results, setResults] = useState<Hit[]>([]);
   const [loading, setLoading] = useState(false);
@@ -99,7 +106,13 @@ export default function SearchBar({ onLocate, center = null, onClose, onDirectio
 
   const typing = value.trim().length > 0;
   const you: Hit = { label: 'Your location', context: locateNote || 'Fly to where you are', lat: 0, lng: 0, kind: 'current', zoom: 14 };
-  const items: Hit[] = typing ? results : [you, ...recent.map(r => ({ ...r, zoom: ZOOM_BY_KIND[r.kind ?? ''] ?? 13 }))];
+  /* Entities loaded on the map answer at once — no debounce, no network. They
+     sit above the geocoder's places: "Halim" should be the airbase, not a
+     street in Kuala Lumpur. */
+  const entityHits: Hit[] = typing && entitySearch
+    ? entitySearch(value).map(e => ({ label: e.name, context: e.detail ? `${e.group} · ${e.detail}` : e.group, lat: e.lat, lng: e.lng, kind: 'entity', zoom: e.zoom, entity: e }))
+    : [];
+  const items: Hit[] = typing ? [...entityHits, ...results] : [you, ...recent.map(r => ({ ...r, zoom: ZOOM_BY_KIND[r.kind ?? ''] ?? 13 }))];
   const active = Math.min(selected, Math.max(0, items.length - 1));
 
   const search = useCallback((q: string) => {
@@ -174,7 +187,8 @@ export default function SearchBar({ onLocate, center = null, onClose, onDirectio
 
   const go = (h: Hit) => {
     if (h.kind === 'current') { void locate(); return; }
-    onLocate(h.lat, h.lng, h.zoom);
+    if (h.entity && onEntityPick) onEntityPick(h.entity);
+    else onLocate(h.lat, h.lng, h.zoom);
     setRecent(rememberPlace({ label: h.label, context: h.context, lat: h.lat, lng: h.lng, kind: h.kind }));
     setValue('');
     setResults([]);
@@ -203,7 +217,7 @@ export default function SearchBar({ onLocate, center = null, onClose, onDirectio
     }
   };
 
-  const noResults = typing && !loading && answered === value && value.trim().length >= 2 && results.length === 0;
+  const noResults = typing && !loading && answered === value && value.trim().length >= 2 && results.length === 0 && entityHits.length === 0;
 
   return (
     <div ref={boxRef} className={embedded ? 'flex flex-col' : 'glass-panel tool-glass relative overflow-hidden flex flex-col max-h-[min(72vh,600px)]'}>
@@ -294,7 +308,7 @@ export default function SearchBar({ onLocate, center = null, onClose, onDirectio
           </div>
         )}
 
-        {typing && loading && results.length === 0 && (
+        {typing && loading && results.length === 0 && entityHits.length === 0 && (
           <div className="flex flex-col gap-0.5" aria-hidden>
             {[0, 1, 2].map(i => (
               <div key={i} className="flex items-center gap-3 px-3 py-2">

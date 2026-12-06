@@ -130,6 +130,8 @@ interface OsirisMapProps {
   onReady?: () => void;
   /** Which Live Alerts to pin — the reports the feed is showing. Null pins them all. */
   alertPinIds?: string[] | null;
+  /** Temporal cutoff (ms): point layers carrying a `ts` prop hide newer features. */
+  timeCutoff?: number | null;
   projection?: 'mercator' | 'globe';
   terrainEnabled?: boolean;
   terrainRetry?: number;
@@ -271,7 +273,7 @@ interface AlertPinFeature {
   properties: AlertPinProps;
 }
 
-function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightClick, onViewStateChange, onReady, flyToLocation, alertPinIds = null, projection = 'globe', terrainEnabled = false, terrainRetry = 0, terrainFocus = 0, onTerrainStatusChange, onLayerOff, mapStyle = 'dark', sweepData, scanTargets = [], demoMode = false, theme = 'core', drawnPolygons = [], arcgisLayers = [], lidar = null, drawMode = null, onDrawComplete, onDrawProgress, onDrawCancel, drawCommand = null, onMapCenter, onTransitStatus, onTrafficStatus, route = null, userLocation = null, followUser = false, onFollowInterrupt, navigating = false, aircraftAirports = {}, onOiGlobe, onOiSelect, onOiHover, onOiFollow, oiHighlight = null, pickedCameras = NO_CAMERAS }: OsirisMapProps) {
+function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightClick, onViewStateChange, onReady, flyToLocation, alertPinIds = null, timeCutoff = null, projection = 'globe', terrainEnabled = false, terrainRetry = 0, terrainFocus = 0, onTerrainStatusChange, onLayerOff, mapStyle = 'dark', sweepData, scanTargets = [], demoMode = false, theme = 'core', drawnPolygons = [], arcgisLayers = [], lidar = null, drawMode = null, onDrawComplete, onDrawProgress, onDrawCancel, drawCommand = null, onMapCenter, onTransitStatus, onTrafficStatus, route = null, userLocation = null, followUser = false, onFollowInterrupt, navigating = false, aircraftAirports = {}, onOiGlobe, onOiSelect, onOiHover, onOiFollow, oiHighlight = null, pickedCameras = NO_CAMERAS }: OsirisMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
@@ -3114,7 +3116,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
 
   useEffect(() => {
     if (!mapReady) return;
-    setGeo('earthquakes', activeLayers.earthquakes && data.earthquakes ? data.earthquakes.map((eq: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [eq.lng, eq.lat] }, properties: { id: eq.id, magnitude: eq.magnitude, place: eq.place, depth: eq.depth, source: eq.source, time: eq.time, url: eq.url, tsunami: eq.tsunami, felt: eq.felt, alert: eq.alert, type: eq.type, detail: eq.detail, mmi: eq.mmi, cdi: eq.cdi, magType: eq.magType, status: eq.status } })) : []);
+    setGeo('earthquakes', activeLayers.earthquakes && data.earthquakes ? data.earthquakes.map((eq: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [eq.lng, eq.lat] }, properties: { id: eq.id, magnitude: eq.magnitude, place: eq.place, depth: eq.depth, source: eq.source, time: eq.time, ts: eq.time, url: eq.url, tsunami: eq.tsunami, felt: eq.felt, alert: eq.alert, type: eq.type, detail: eq.detail, mmi: eq.mmi, cdi: eq.cdi, magType: eq.magType, status: eq.status } })) : []);
   }, [mapReady, data.earthquakes, activeLayers.earthquakes, setGeo]);
 
   /** Catalogue rows -> the packed form the 3D layer draws. */
@@ -3204,7 +3206,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       properties: {
         name: e.name, country: e.country, quad: e.quad, quad_label: e.quad_label,
         tone: e.tone, goldstein: e.goldstein, articles: e.articles, url: e.url, date: e.date,
-        event_code: e.event_code, root_code: e.root_code, sources: e.sources,
+        event_code: e.event_code, root_code: e.root_code, sources: e.sources, ts: Date.parse(e.date) || 0,
       },
     })) : []);
   }, [mapReady, data.gdelt_events, (activeLayers as any).gdelt_events, setGeo]);
@@ -3372,12 +3374,12 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
 
   useEffect(() => {
     if (!mapReady) return;
-    setGeo('fires', activeLayers.fires && data.fires ? data.fires.map((f: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [f.lng, f.lat] }, properties: { brightness: f.brightness, frp: f.frp, confidence: f.confidence, date: f.date, time: f.time, type: f.type, title: f.title, satellite: f.satellite, instrument: f.instrument, daynight: f.daynight } })) : []);
+    setGeo('fires', activeLayers.fires && data.fires ? data.fires.map((f: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [f.lng, f.lat] }, properties: { brightness: f.brightness, frp: f.frp, confidence: f.confidence, date: f.date, time: f.time, ts: Date.parse(f.date) || 0, type: f.type, title: f.title, satellite: f.satellite, instrument: f.instrument, daynight: f.daynight } })) : []);
   }, [mapReady, data.fires, activeLayers.fires, setGeo]);
 
   useEffect(() => {
     if (!mapReady) return;
-    setGeo('weather', activeLayers.weather && data.weather_events ? data.weather_events.map((w: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [w.lng, w.lat] }, properties: { title: w.title, type: w.type, icon: w.icon, severity: w.severity, source: w.source, id: w.id, date: w.date, expires: w.expires, area: w.area, provider: w.provider, levelText: w.levelText, urgency: w.urgency, certainty: w.certainty, issuer: w.issuer, impact: w.impact, population: w.population } })) : []);
+    setGeo('weather', activeLayers.weather && data.weather_events ? data.weather_events.map((w: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [w.lng, w.lat] }, properties: { title: w.title, type: w.type, icon: w.icon, severity: w.severity, source: w.source, id: w.id, date: w.date, ts: Date.parse(w.date) || 0, expires: w.expires, area: w.area, provider: w.provider, levelText: w.levelText, urgency: w.urgency, certainty: w.certainty, issuer: w.issuer, impact: w.impact, population: w.population } })) : []);
   }, [mapReady, data.weather_events, activeLayers.weather, setGeo]);
 
   useEffect(() => {
@@ -3444,7 +3446,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       ? (data as any).launch_pads.map((l: any) => ({
           type: 'Feature',
           geometry: { type: 'Point', coordinates: [l.lng, l.lat] },
-          properties: { name: l.name, pad: l.pad, location: l.location, provider: l.provider, rocket: l.rocket, mission: l.mission, missionType: l.missionType, missionDesc: l.missionDesc, windowStart: l.windowStart, windowEnd: l.windowEnd, status: l.status, live: l.live, country: l.country },
+          properties: { name: l.name, pad: l.pad, location: l.location, provider: l.provider, rocket: l.rocket, mission: l.mission, missionType: l.missionType, missionDesc: l.missionDesc, windowStart: l.windowStart, windowEnd: l.windowEnd, status: l.status, live: l.live, country: l.country, ts: Date.parse(l.windowStart) || 0 },
         }))
       : []);
     return () => { gnssCancelled = true; };
@@ -3505,9 +3507,35 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       ? (data as any).pb_reports.map((r: any) => ({
         type: 'Feature' as const,
         geometry: { type: 'Point' as const, coordinates: [r.lng, r.lat] },
-        properties: r,
+        properties: { ...r, ts: Date.parse(r.created_at) || 0 },
       })) : []);
   }, [mapReady, (data as any).pb_reports, (activeLayers as any).petabencana, setGeo]);
+
+  /* ── Time playback — scrub hides features newer than the cutoff ── */
+  const TIME_LAYERS: Record<string, any[] | null> = {
+    'eq-circles': null,
+    'eq-label': ['>=', ['get', 'magnitude'], 4.5],
+    'fires-heat': null,
+    'weather-glow': null,
+    'weather-dots': null,
+    'weather-label': null,
+    'gdelt-events-dots': null,
+    'petabencana-dots': null,
+    'petabencana-label': null,
+    'launches-dots': null,
+    'launches-label': null,
+    'ship-dots': null,
+    'ship-label': null,
+  };
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !mapReady) return;
+    for (const [id, base] of Object.entries(TIME_LAYERS)) {
+      if (!map.getLayer(id)) continue;
+      const f = timeCutoff == null ? base : ['all', ...(base ? [base] : []), ['<=', ['get', 'ts'], timeCutoff]];
+      map.setFilter(id, f as any);
+    }
+  }, [mapReady, timeCutoff]);
 
   useEffect(() => {
     if (!mapReady) return;
@@ -3515,7 +3543,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     const ais = (data.maritime_ships?.length ?? 0) > 0;
     setGeo('maritime', activeLayers.maritime && data.maritime_ports ? data.maritime_ports.map((p: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [p.lng, p.lat] }, properties: { name: p.name, country: p.country, type: p.type, volume: p.volume, fleet: p.fleet, rank: p.rank, throughput: p.throughput, ships_nearby: p.ships_nearby, ships_waiting: p.ships_waiting, congestion: p.congestion, ais } })) : []);
     setGeo('maritime-choke', activeLayers.maritime && data.maritime_chokepoints ? data.maritime_chokepoints.map((c: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lng, c.lat] }, properties: { name: c.name, traffic: c.traffic, risk: c.risk, share: c.share, ships_nearby: c.ships_nearby, ais } })) : []);
-    setGeo('maritime-ships', activeLayers.maritime && data.maritime_ships ? data.maritime_ships.map((s: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lng, s.lat] }, properties: { name: s.name || s.mmsi?.toString(), mmsi: s.mmsi, timestamp: s.timestamp, type: s.type || 'cargo', speed: s.speed, heading: s.heading, destination: s.destination, flag: s.flag } })) : []);
+    setGeo('maritime-ships', activeLayers.maritime && data.maritime_ships ? data.maritime_ships.map((s: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lng, s.lat] }, properties: { name: s.name || s.mmsi?.toString(), mmsi: s.mmsi, timestamp: s.timestamp, ts: Date.parse(s.timestamp) || 0, type: s.type || 'cargo', speed: s.speed, heading: s.heading, destination: s.destination, flag: s.flag } })) : []);
   }, [mapReady, data.maritime_ports, data.maritime_chokepoints, data.maritime_ships, activeLayers.maritime, setGeo]);
 
   useEffect(() => {

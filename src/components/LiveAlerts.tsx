@@ -36,6 +36,9 @@ interface LiveAlertsProps {
   onWatchFeed?: (url: string, name: string) => void;
   /** Re-pull /api/news. */
   onRefresh?: () => Promise<unknown> | void;
+  /** Global watch rules ("tell me when…") with their armed state — see lib/alert-rules. */
+  rules?: { id: string; label: string; desc: string; on: boolean }[];
+  onToggleRule?: (id: string) => void;
 }
 
 const ACCENT = '#FF4081';
@@ -679,7 +682,7 @@ function WarningCard({ item, now, onLocate }: { item: WarningAlert; now: number;
   );
 }
 
-export default function LiveAlerts({ data, onLocate, onWatchFeed, onRefresh, pinsOn = false, onTogglePins, onPinnedChange }: LiveAlertsProps) {
+export default function LiveAlerts({ data, onLocate, onWatchFeed, onRefresh, pinsOn = false, onTogglePins, onPinnedChange, rules, onToggleRule }: LiveAlertsProps) {
   const [expanded, setExpanded] = useState(true);
   const [maximized, setMaximized] = useState(false);
   const [tab, setTab] = useState<Tab>('all');
@@ -691,6 +694,7 @@ export default function LiveAlerts({ data, onLocate, onWatchFeed, onRefresh, pin
   const [openId, setOpenId] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [overviewOpen, setOverviewOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const [now, setNow] = useState(() => Date.now());
 
@@ -927,6 +931,39 @@ export default function LiveAlerts({ data, onLocate, onWatchFeed, onRefresh, pin
           );
         })}
       </div>
+
+      {/* Watch rules — "tell me when", armed per dataset, tripped as toasts. */}
+      {rules?.length ? (
+        <div className="rounded border border-[#2A2A28] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setRulesOpen(o => !o)}
+            aria-expanded={rulesOpen}
+            className="w-full flex items-center justify-between px-2 py-1.5 text-[9px] font-mono tracking-[0.16em] text-[#8A8880] hover:text-[#E8E6E0] hover:bg-white/[0.03] transition-colors"
+          >
+            <span>WATCH RULES</span>
+            <span className="tabular-nums">{rules.filter(r => r.on).length}/{rules.length} ARMED</span>
+          </button>
+          {rulesOpen && (
+            <div className="border-t border-[#2A2A28] px-1.5 py-1.5 space-y-0.5">
+              {rules.map(r => (
+                <label key={r.id} className="flex items-center gap-2 px-1 py-1 rounded hover:bg-white/[0.03] cursor-pointer" title={r.desc}>
+                  <input
+                    type="checkbox"
+                    checked={r.on}
+                    onChange={() => onToggleRule?.(r.id)}
+                    className="h-3 w-3 accent-[#ff8a70]"
+                  />
+                  <span className="flex-1 min-w-0">
+                    <span className="block text-[10.5px] text-[#E8E6E0] leading-snug truncate">{r.label}</span>
+                    <span className="block text-[8.5px] text-[#5C5A54] leading-snug truncate">{r.desc}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {/* Tabs */}
       <div className="flex gap-1" role="tablist">

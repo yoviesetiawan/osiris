@@ -14,6 +14,10 @@ import DirectionsBar, { type RouteResult, type LiveLocation, type TripPlan } fro
 import NavigationView from '@/components/NavigationView';
 import FlightWatchPanel, { type WatchedFlight, type FlightTelemetry, type AircraftDetail, type Airport } from '@/components/FlightWatchPanel';
 import { stopsAhead, type NavProgress } from '@/lib/navigation';
+import { collectEntities, searchEntities, type EntityHit } from '@/lib/entity-search';
+import { ALERT_RULES, DEFAULT_RULE_IDS, evalRules, type AlertHit } from '@/lib/alert-rules';
+import AlertToasts from '@/components/AlertToasts';
+import TimeScrubber from '@/components/TimeScrubber';
 import type { TransitStatus } from '@/lib/transit-layer';
 import type { TrafficStatus } from '@/lib/traffic-layer';
 import { decodeNeBorders } from '@/lib/ne-borders';
@@ -187,6 +191,7 @@ const hudIn = (delay: number) => ({ duration: 0.7, ease: HUD_EASE, delay });
 export default function Dashboard() {
   const dataRef = useRef<any>({});
   const [dataVersion, setDataVersion] = useState(0);
+  const [timeCutoff, setTimeCutoff] = useState<number | null>(null);
   const data = dataRef.current;
 
   const [backendStatus, setBackendStatus] = useState<'connecting' | 'connected' | 'error'>('connecting');
@@ -1005,6 +1010,61 @@ export default function Dashboard() {
     }
   }, [openCameras]);
 
+  /* ── Entity search — name index over every dataset the map has loaded.
+     Rebuilt whenever a fetch lands (dataVersion), so it costs nothing between
+     refreshes and never serves a stale position for moving objects. */
+  /* ── Watch rules — "tell me when" predicates over live datasets. Trip
+     memory is the seen-set; armed ids survive a reload. */
+  const [armedRuleIds, setArmedRuleIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return DEFAULT_RULE_IDS;
+    try {
+      const saved = JSON.parse(localStorage.getItem('osiris.watch-rules') ?? 'null');
+      return Array.isArray(saved) ? saved : DEFAULT_RULE_IDS;
+    } catch { return DEFAULT_RULE_IDS; }
+  });
+  const toggleRule = useCallback((id: string) => {
+    setArmedRuleIds(prev => {
+      const next = prev.includes(id) ? prev.filter(r => r !== id) : [...prev, id];
+      try { localStorage.setItem('osiris.watch-rules', JSON.stringify(next)); } catch { /* storage blocked */ }
+      return next;
+    });
+  }, []);
+  const ruleSeen = useRef<Set<string>>(new Set());
+  const [alertHits, setAlertHits] = useState<AlertHit[]>([]);
+  useEffect(() => {
+    const armed = ALERT_RULES.filter(r => armedRuleIds.includes(r.id));
+    if (!armed.length) return;
+    const hits = evalRules(armed, dataRef.current, ruleSeen.current);
+    if (hits.length) setAlertHits(prev => [...prev, ...hits].slice(-12));
+  }, [dataVersion, armedRuleIds]);
+  const dismissAlertHit = useCallback((key: string) => setAlertHits(prev => prev.filter(h => h.key !== key)), []);
+  const viewAlertHit = useCallback((hit: AlertHit) => {
+    if (hit.lat != null && hit.lng != null) setFlyToLocation({ lat: hit.lat, lng: hit.lng, zoom: hit.zoom, ts: Date.now() });
+    dismissAlertHit(hit.key);
+  }, [dismissAlertHit]);
+
+  const entityIndex = useMemo(() => collectEntities(data), [dataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const timeBounds = useMemo(() => {
+    let min = Infinity, max = -Infinity;
+    const acc = (t: number) => { if (Number.isFinite(t)) { if (t < min) min = t; if (t > max) max = t; } };
+    const d = dataRef.current;
+    for (const e of d.earthquakes ?? []) acc(e.time);
+    for (const e of d.gdelt_events ?? []) acc(Date.parse(e.date));
+    for (const r of d.pb_reports ?? []) acc(Date.parse(r.created_at));
+    for (const f of d.fires ?? []) acc(Date.parse(f.date));
+    for (const w of d.weather_events ?? []) acc(Date.parse(w.date));
+    for (const l of d.launch_pads ?? []) acc(Date.parse(l.windowStart));
+    for (const sh of d.maritime_ships ?? []) acc(Date.parse(sh.timestamp));
+    return min === Infinity ? null : { min, max };
+  }, [dataVersion]); // eslint-disable-line react-hooks/exhaustive-deps
+  const runEntitySearch = useCallback((q: string) => searchEntities(entityIndex, q, 8), [entityIndex]);
+  const handleEntityPick = useCallback((hit: EntityHit) => {
+    setFlyToLocation({ lat: hit.lat, lng: hit.lng, zoom: hit.zoom, ts: Date.now() });
+    if (hit.layer === 'cameras' || hit.layer === 'cctv' || (hit.raw as any)?.type === 'cctv') openCameras([hit.raw]);
+    setMobilePanel(null);
+  }, [openCameras]);
+
   // ── Drawing / AOI ──
   // OsirisMap already owns the draw interaction and the polygon rendering;
   // this only turns a finished ring into a measured, named, coloured record.
@@ -1118,8 +1178,10 @@ export default function Dashboard() {
   // ── PROGRESSIVE DATA LOADING (request-optimized) ──
   useEffect(() => {
     // Priority 1: Core feeds (always needed for panels)
-    const eqUrl = 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_day.geojson';
-    const eqTransform = (data: any) => ({ earthquakes: (data.features || []).map((f: any) => ({ id: f.id, lat: f.geometry?.coordinates?.[1] || 0, lng: f.geometry?.coordinates?.[0] || 0, depth: f.geometry?.coordinates?.[2] || 0, magnitude: f.properties?.mag, place: f.properties?.place, time: f.properties?.time, url: f.properties?.url, tsunami: f.properties?.tsunami, type: f.properties?.type, felt: f.properties?.felt, alert: f.properties?.alert, detail: f.properties?.detail, mmi: f.properties?.mmi, cdi: f.properties?.cdi, magType: f.properties?.magType, status: f.properties?.status })) });
+    // /api/earthquakes merges USGS + BMKG (gempaterkini + dirasakan) server-side
+    // and already returns the flat shape the map consumes.
+    const eqUrl = '/api/earthquakes';
+    const eqTransform = (d: any) => ({ earthquakes: d.earthquakes ?? [] });
     fetchEndpoint(eqUrl, eqTransform);
     fetchEndpoint('/api/news', newsTransform);
     /* Official warnings — NOAA/NWS, GDACS, NASA EONET. A core feed rather than
@@ -1811,6 +1873,7 @@ export default function Dashboard() {
           onReady={() => setMapReady(true)}
           flyToLocation={flyToLocation}
           alertPinIds={pinnedAlertIds}
+          timeCutoff={timeCutoff}
           sweepData={sweepData}
           scanTargets={scanTargets}
           demoMode={demoMode}
@@ -1842,6 +1905,12 @@ export default function Dashboard() {
           oiHighlight={oiHighlight}
         />
       </ErrorBoundary>
+
+      {/* ── Watch rule toasts — a rule tripped, what and where ── */}
+      <AlertToasts hits={alertHits} onView={viewAlertHit} onDismiss={dismissAlertHit} />
+
+      {/* ── Time playback — scrub temporal layers through time ── */}
+      <TimeScrubber bounds={timeBounds} value={timeCutoff} onChange={setTimeCutoff} />
 
       {/* ── OI: what the pointer is over on the globe ── */}
       {oiHover && !isMobile && (
@@ -1930,6 +1999,7 @@ export default function Dashboard() {
           <div data-hud className="absolute top-[92px] left-1/2 -translate-x-1/2 z-[450] w-[min(560px,calc(100vw-180px))] pointer-events-auto">
             <motion.div initial={{ opacity: 0, y: -8, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: -8, scale: 0.98 }} transition={{ duration: 0.16 }}>
               <SearchBar center={mapCenter} onClose={() => setShowDesktopSearch(false)} onDirections={openDirectionsTo}
+                entitySearch={runEntitySearch} onEntityPick={handleEntityPick}
                 onLocate={(lat, lng, zoom) => setFlyToLocation({ lat, lng, zoom, ts: Date.now() })} />
             </motion.div>
           </div>
@@ -2108,7 +2178,9 @@ export default function Dashboard() {
           <AnimatePresence>
             {showAlerts && (
               <motion.div initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} className="absolute right-12 top-1/2 -translate-y-1/2 w-80">
-                <LiveAlerts data={data} onLocate={(lat, lng, options) => setFlyToLocation({ lat, lng, zoom: options?.zoom, alertId: options?.alertId, ts: Date.now() })} pinsOn={activeLayers.alert_pins} onTogglePins={on => setActiveLayers(prev => ({ ...prev, alert_pins: on }))} onPinnedChange={setPinnedAlertIds} onWatchFeed={(url, name) => { setLiveFeedUrl(url); setLiveFeedName(name); }} onRefresh={() => fetchEndpoint('/api/news', newsTransform)} />
+                <LiveAlerts data={data} onLocate={(lat, lng, options) => setFlyToLocation({ lat, lng, zoom: options?.zoom, alertId: options?.alertId, ts: Date.now() })} pinsOn={activeLayers.alert_pins} onTogglePins={on => setActiveLayers(prev => ({ ...prev, alert_pins: on }))} onPinnedChange={setPinnedAlertIds} onWatchFeed={(url, name) => { setLiveFeedUrl(url); setLiveFeedName(name); }} onRefresh={() => fetchEndpoint('/api/news', newsTransform)}
+                  rules={ALERT_RULES.map(r => ({ id: r.id, label: r.label, desc: r.desc, on: armedRuleIds.includes(r.id) }))}
+                  onToggleRule={toggleRule} />
               </motion.div>
             )}
           </AnimatePresence>
@@ -2456,7 +2528,9 @@ export default function Dashboard() {
                   {mobilePanel === 'intel' && <IntelFeed data={data} onLocate={(lat, lng) => { setFlyToLocation({ lat, lng, ts: Date.now() }); setMobilePanel(null); }} />}
                   {mobilePanel === 'search' && (
                     <div className="space-y-2">
-                      <SearchBar embedded center={mapCenter} onDirections={openDirectionsTo} onLocate={(lat, lng, zoom) => { setFlyToLocation({ lat, lng, zoom, ts: Date.now() }); setMobilePanel(null); }} />
+                      <SearchBar embedded center={mapCenter} onDirections={openDirectionsTo}
+                        entitySearch={runEntitySearch} onEntityPick={handleEntityPick}
+                        onLocate={(lat, lng, zoom) => { setFlyToLocation({ lat, lng, zoom, ts: Date.now() }); setMobilePanel(null); }} />
                       <SharePanel mapView={mapView} activeLayers={activeLayers} mouseCoords={null} />
                     </div>
                   )}
