@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { stealthFetch } from '@/lib/stealthFetch';
-import { cachedSource, isStale, peekSource, seedSource } from '@/lib/sourceCache';
+import { cachedSource, dropSource, isStale, peekSource, seedSource } from '@/lib/sourceCache';
 import { buildPayload, clearPayload, getPayload, readSnapshot, writeSnapshot, type Payload, type RegionCameras } from '@/lib/cctv-snapshot';
 import { createPool } from '@/lib/fetch-pool';
 import { inBox, parseBox } from '@/lib/cutout';
@@ -58,6 +58,10 @@ import { fetchDelawareCameras } from './delaware';
 import { fetchVirginiaCameras } from './virginia';
 import { fetchBasqueCameras } from './basque';
 import { fetchEastAsiaCameras, fetchSeAsiaCameras, fetchWestAsiaCameras } from './opencctv';
+import { fetchHcmcCameras } from './hcmc';
+import { fetchCambodiaCameras } from './cambodia';
+import { fetchVietnamCameras } from './vietnam';
+import { fetchGialaiCameras } from './gialai';
 import { fetchQueenslandCameras } from './queensland';
 import { fetchCanada511Cameras } from './canada511';
 import { fetchAlaskaCameras } from './alaska';
@@ -97,6 +101,7 @@ import { fetchBeaufortCameras } from './beaufort';
 import { fetchSeoulCameras } from './seoul';
 import { fetchDaeguCameras } from './daegu';
 import { fetchSemarangCameras } from './semarang';
+import { fetchIndonesiaCameras } from './indonesia';
 import { fetchTallinnCameras } from './tallinn';
 import { fetchAndorraCameras } from './andorra';
 import { fetchDwdCameras } from './dwd';
@@ -504,6 +509,7 @@ const RAW_REGION_FETCHERS: Record<string, RegionFetcher> = {
   'seoul': fetchSeoulCameras,
   'daegu': fetchDaeguCameras,
   'semarang': fetchSemarangCameras,
+  'indonesia': fetchIndonesiaCameras,
   'switzerland': fetchSwitzerlandCameras,
   'finland': fetchFinlandCameras,
   'sweden': fetchSwedenCameras,
@@ -569,6 +575,19 @@ const RAW_REGION_FETCHERS: Record<string, RegionFetcher> = {
   'alertcalifornia': fetchAlertCaliforniaCameras,
   'eastasia': fetchEastAsiaCameras,
   'seasia': fetchSeAsiaCameras,
+  /* HCMC's own DoT index — fresher frames than the windy snapshots seasia
+     republishes for the same cameras. */
+  'hcmc': fetchHcmcCameras,
+  /* Cambodia curated — YouTube live-channel cams; the only verified public
+     feeds in the country (see cambodia.ts header for the full discovery
+     audit). */
+  'cambodia': fetchCambodiaCameras,
+  /* VOV Giao thông live traffic TV — real HLS video from VOV's own camera
+     network; independent of the DoT index (see vietnam.ts header). */
+  'vietnam': fetchVietnamCameras,
+  /* Gia Lai province (merged Bình Định/Quy Nhơn) — the province's own TTGT
+     camera API, same FPT platform as api.notis.vn (see gialai.ts). */
+  'gialai': fetchGialaiCameras,
   'westasia': fetchWestAsiaCameras,
   'latam-live': fetchLatamLiveCameras,
   'africa-live': fetchAfricaLiveCameras,
@@ -1013,6 +1032,8 @@ function getRegionsForBounds(lat: number, lng: number, radius: number): string[]
   if (lat > 37.4 && lat < 37.75 && lng > 126.7 && lng < 127.25) regions.push('seoul');
   if (lat > 35.55 && lat < 36.35 && lng > 128.3 && lng < 128.85) regions.push('daegu');
   if (lat > -7.2 && lat < -6.85 && lng > 110.2 && lng < 110.6) regions.push('semarang');
+  // Indonesia's validated public cameras — municipal ATCS, toll roads and official livestreams
+  if (lat > -11.5 && lat < 6.5 && lng > 94 && lng < 142) regions.push('indonesia');
 
   // Hong Kong
   if (lat > 22.1 && lat < 22.6 && lng > 113.8 && lng < 114.4) regions.push('hongkong');
@@ -1032,6 +1053,17 @@ function getRegionsForBounds(lat: number, lng: number, radius: number): string[]
   // of their own. Split so a viewport over Jakarta does not also pay for Japan.
   if (lat > 18 && lat < 46 && lng > 73.5 && lng < 146) regions.push('eastasia');
   if (lat > -11 && lat < 24 && lng > 92 && lng < 130) regions.push('seasia');
+  /* HCMC's own DoT cameras — fresher frames than the windy republish in
+     seasia. The trigger box reaches well past the city so a viewport whose
+     centre sits over Cambodia or the Mekong delta still loads them while
+     HCMC is on screen; the fetch is a single index call. */
+  if (lat > 9 && lat < 14.5 && lng > 103 && lng < 109.5) regions.push('hcmc', 'cambodia', 'gialai');
+  /* Gia Lai's own trigger extends the reach further north/east so highland
+     viewports centred above the hcmc box still load the province's cams. */
+  if (lat > 12.5 && lat < 14.8 && lng > 107.8 && lng < 110.2) regions.push('gialai');
+  /* VOV live-TV channels + Đà Nẵng YouTube cams — the whole of Vietnam
+     (Trà Vinh to Hà Nội), so any VN viewport loads them. */
+  if (lat > 8.4 && lat < 23.4 && lng > 102 && lng < 110.5) regions.push('vietnam');
   if (lat > 5 && lat < 56 && lng > 25 && lng < 92) regions.push('westasia');
   // Australia explicitly: its own state feeds, and Asia's for the cameras that region carries here
   if (lat > -45 && lat < -10 && lng > 110 && lng < 155) regions.push('australia', 'asia');
@@ -1066,6 +1098,10 @@ function getRegionsForBounds(lat: number, lng: number, radius: number): string[]
 
 /** How old the prebuilt world payload may get before a rebuild is kicked off. */
 const PAYLOAD_REFRESH_MS = 5 * 60 * 1000;
+/* Forced-refresh throttle: one ?refresh per region per window, so the
+   escape hatch cannot be turned into an upstream flood. */
+const FORCE_REFRESH_MIN_MS = 30_000;
+const lastForcedRefresh = new Map<string, number>();
 const REBUILD_DELAY_MS = 2_000;
 let rebuilding: Promise<void> | undefined;
 
@@ -1148,6 +1184,20 @@ export async function GET(request: Request) {
     } else {
       // Default: load all regions for global coverage
       regionsToFetch = Object.keys(REGION_FETCHERS);
+    }
+
+    /* ?refresh forces live upstream fetches for the requested regions and
+       drops the assembled payload so new cameras/regions surface without
+       waiting for the 30-minute source TTL. Throttled per region so it
+       cannot be used to hammer an upstream. */
+    if (searchParams.has('refresh')) {
+      const now = Date.now();
+      for (const r of regionsToFetch) {
+        if (now - (lastForcedRefresh.get(r) ?? 0) < FORCE_REFRESH_MIN_MS) continue;
+        lastForcedRefresh.set(r, now);
+        dropSource(`cctv:${r}`);
+      }
+      clearPayload();
     }
 
     if (regionsToFetch.length === ALL_REGIONS().length) {

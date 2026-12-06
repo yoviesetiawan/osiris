@@ -67,3 +67,29 @@ scanner_backend_backup.js
 # Local checkouts of third-party tools; not part of this app
 /scratch/astra/
 /scratch/mast3r/
+
+# Local API credential files
+credentials.json
+
+# CCTV Indonesia platform database (generated; rebuild via tools/migrate-indonesia-db.ts)
+/data/*.db
+/data/*.db-*
+
+# Generated tooling output & local artifacts
+/graphify-out/
+/.playwright-mcp/
+/runs/
+/bwi-evidence/
+
+# Local pipeline databases & stray scratch files
+/*.db
+/]+
+/data/*.db*
+
+# Verification screenshots (not source)
+/*-check.png
+/osiris-tailnet*.png
+
+# Local TLS material — never commit
+*.key
+mr100.*.crt

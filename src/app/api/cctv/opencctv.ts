@@ -1,6 +1,7 @@
 import { stealthFetch } from '@/lib/stealthFetch';
 import { cachedSource } from '@/lib/sourceCache';
 import { proxiedImageUrl, type CctvCamera, type CctvStreamType } from './types';
+import { HCMC_WINDY_IDS, HCMC_POS_KEYS } from './hcmc';
 
 /**
  * OSIRIS — Asian cameras via the OpenCCTV directory.
@@ -173,13 +174,47 @@ export function mapRecord(rec: OpenCctvRecord): CctvCamera | null {
  * by place — taking the first N would return one city and call it a region.
  */
 export function sample<T>(items: T[], cap: number): T[] {
+  return sampleSpatial(items, cap);
+}
+
+/* Even-stride sampling preserves the index's order but starves sparse areas:
+   a province holding 3 markers out of 6,000 loses all of them at cap 800.
+   Guaranteeing one marker per occupied ~1.5° cell first keeps every populated
+   area on the map; the remaining slots stay proportional. */
+export function sampleSpatial<T>(
+  items: T[],
+  cap: number,
+  cellOf?: (item: T) => string | undefined,
+): T[] {
   if (items.length <= cap) return items;
-  const stride = items.length / cap;
-  const out: T[] = [];
-  for (let i = 0; out.length < cap && Math.floor(i) < items.length; i += stride) {
-    out.push(items[Math.floor(i)]);
+  if (!cellOf) {
+    const stride = items.length / cap;
+    const out: T[] = [];
+    for (let i = 0; out.length < cap && Math.floor(i) < items.length; i += stride) {
+      out.push(items[Math.floor(i)]);
+    }
+    return out;
   }
-  return out;
+  const cells = new Map<string, T[]>();
+  for (const item of items) {
+    const key = cellOf(item) ?? '';
+    const arr = cells.get(key);
+    if (arr) arr.push(item); else cells.set(key, [item]);
+  }
+  const out = new Set<T>();
+  for (const arr of cells.values()) {
+    if (out.size >= cap) break;
+    out.add(arr[0]);
+  }
+  const stride = items.length / (cap - out.size || 1);
+  for (let i = 0; out.size < cap && Math.floor(i) < items.length; i += stride) {
+    out.add(items[Math.floor(i)]);
+  }
+  for (const item of items) {
+    if (out.size >= cap) break;
+    out.add(item);
+  }
+  return [...out];
 }
 
 async function fetchBatch(ids: string[]): Promise<OpenCctvRecord[]> {
@@ -235,7 +270,31 @@ function loader(region: string, bounds: Bounds, cap: number, skip?: Bounds) {
     const [index] = await markerIndex();
     const inRegion = idsInBox(index, bounds, skip);
 
-    const wanted = sample(inRegion, cap);
+    /* hcmc.ts re-publishes these HCMC cameras from the operator's own index
+       with fresher frames — keeping the windy duplicates would double-pin.
+       Position keys catch the windy markers whose embed page never named
+       the CamId yet sit exactly on an official camera's junction. */
+    const posOf = new Map<string, { lat: number; lng: number }>();
+    {
+      const wanted = new Set(inRegion);
+      const { ids = [], lats = [], lngs = [] } = index ?? {};
+      for (let i = 0; i < ids.length; i++) {
+        if (wanted.has(ids[i])) posOf.set(ids[i], { lat: lats[i], lng: lngs[i] });
+      }
+    }
+    const cellOf = (id: string) => {
+      const p = posOf.get(id);
+      return p ? `${Math.floor(p.lat / 1.5)},${Math.floor(p.lng / 1.5)}` : undefined;
+    };
+    const deduped = region === 'Southeast Asia'
+      ? inRegion.filter(id => {
+        const p = posOf.get(id);
+        return !HCMC_WINDY_IDS.has(id) &&
+          !HCMC_POS_KEYS.has(p ? `${p.lat.toFixed(5)},${p.lng.toFixed(5)}` : '');
+      })
+      : inRegion;
+
+    const wanted = sampleSpatial(deduped, cap, cellOf);
     const chunks: string[][] = [];
     for (let i = 0; i < wanted.length; i += BATCH_SIZE) {
       chunks.push(wanted.slice(i, i + BATCH_SIZE));
@@ -252,7 +311,7 @@ function loader(region: string, bounds: Bounds, cap: number, skip?: Bounds) {
     }
 
     const cams = [...seen.values()];
-    console.log(`[OSIRIS] ${region} cameras — OpenCCTV: ${cams.length} of ${inRegion.length} in region`);
+    console.log(`[OSIRIS] ${region} cameras — OpenCCTV: ${cams.length} of ${deduped.length} in region`);
     return cams;
   };
 }
