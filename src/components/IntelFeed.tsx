@@ -46,6 +46,7 @@ export default function IntelFeed({ data, onLocate }: IntelFeedProps) {
   const [expanded, setExpanded] = useState(true);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const news = data.news || [];
+  const markets = (data.prediction_markets || []).slice(0, 8);
 
   return (
     <motion.div
@@ -83,6 +84,21 @@ export default function IntelFeed({ data, onLocate }: IntelFeedProps) {
             className="overflow-hidden"
           >
             <div className="max-h-[400px] overflow-y-auto styled-scrollbar divide-y divide-[var(--border-secondary)]">
+              {markets.length > 0 && (
+                <div className="px-4 py-2.5 bg-[var(--bg-tertiary)]/40">
+                  <div className="flex items-center gap-2 mb-1.5">
+                    <span className="hud-text text-[9px] text-[var(--gold-primary)] tracking-widest">PREDICTION MARKETS · POLYMARKET</span>
+                    <span className="gotham-tag gotham-tag--info" style={{ fontSize: '8px', padding: '1px 4px' }}>{markets.length}</span>
+                  </div>
+                  {markets.map((m: any) => (
+                    <a key={m.id} href={m.url} target="_blank" rel="noopener noreferrer"
+                      className="flex items-center justify-between gap-2 py-1 hover:bg-[var(--hover-accent)] rounded px-1 -mx-1 transition-colors">
+                      <span className="text-[10px] text-[var(--text-primary)] leading-tight line-clamp-1 flex-1">{m.title}</span>
+                      <span className="text-[9px] font-mono text-[var(--cyan-primary)] whitespace-nowrap">{m.top_outcome}</span>
+                    </a>
+                  ))}
+                </div>
+              )}
               {news.length === 0 ? (
                 <div className="px-4 py-6 text-center">
                   <span className="text-[10px] font-mono text-[var(--text-muted)] tracking-widest">

@@ -595,6 +595,12 @@ export default function Dashboard() {
     petabencana: false,
     /* Air quality — CAMS model grid + OpenAQ monitors (api/air-quality). */
     airquality: false,
+    /* WorldMonitor-ported feeds — chokepoints, emergencies, outbreaks, conflict, displacement. */
+    portwatch: false,
+    emergencies: false,
+    disease: false,
+    ucdp: false,
+    displacement: false,
     /* Panoramax street-level photo coverage — self-loading vector tiles. */
     streetlevel: false,
     global_incidents: true,
@@ -1202,6 +1208,7 @@ export default function Dashboard() {
     const eqTransform = (d: any) => ({ earthquakes: d.earthquakes ?? [] });
     fetchEndpoint(eqUrl, eqTransform);
     fetchEndpoint('/api/news', newsTransform);
+    fetchEndpoint('/api/prediction-markets', d => ({ prediction_markets: d.markets }));
     /* Official warnings — NOAA/NWS, GDACS, NASA EONET. A core feed rather than
        a layer fetch: Live Alerts lists them whether or not the weather layer
        is on, and this is the one thing in the panel a reader may have to act on. */
@@ -1232,6 +1239,7 @@ export default function Dashboard() {
       setInterval(() => fetchEndpoint(eqUrl, eqTransform, undefined, { skipWhenHidden: true }), 900000),  // 15 min (was 5)
       // 5 min: the route caches each channel for 3, so Telegram sees at most one read per channel per window however many tabs poll.
       setInterval(() => fetchEndpoint('/api/news', newsTransform, undefined, { skipWhenHidden: true }), 300000),
+      setInterval(() => fetchEndpoint('/api/prediction-markets', d => ({ prediction_markets: d.markets }), undefined, { skipWhenHidden: true }), 600000),
       // 5 min: a warning that has just been issued is the point of the panel.
       setInterval(() => fetchEndpoint('/api/weather', d => ({ weather_events: d.events }), undefined, { skipWhenHidden: true }), 300000),
       setInterval(() => fetchEndpoint('/api/markets', d => ({ markets: d }), undefined, { skipWhenHidden: true }), 900000), // 15 min (was 5)
@@ -1440,6 +1448,21 @@ export default function Dashboard() {
     if ((activeLayers as any).airquality) {
       fetchEndpoint('/api/air-quality', d => ({ aq_points: d.points }));
     }
+    if ((activeLayers as any).portwatch) {
+      fetchEndpoint('/api/portwatch', d => ({ pw_chokepoints: d.chokepoints }));
+    }
+    if ((activeLayers as any).emergencies) {
+      fetchEndpoint('/api/aircraft-emergencies', d => ({ squawk_aircraft: d.aircraft }));
+    }
+    if ((activeLayers as any).disease) {
+      fetchEndpoint('/api/disease-outbreaks', d => ({ don_events: d.events }));
+    }
+    if ((activeLayers as any).ucdp) {
+      fetchEndpoint('/api/ucdp', d => ({ ucdp_events: d.events }));
+    }
+    if ((activeLayers as any).displacement) {
+      fetchEndpoint('/api/displacement', d => ({ dtm_events: d.events }));
+    }
 
 
   }, [activeLayers]);
@@ -1516,6 +1539,21 @@ export default function Dashboard() {
     if ((activeLayers as any).airquality) {
       // 60 min — CAMS model runs hourly; stations refetch on viewport move anyway.
       intervals.push(setInterval(() => fetchEndpoint('/api/air-quality', d => ({ aq_points: d.points })), 3600000));
+    }
+    if ((activeLayers as any).portwatch) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/portwatch', d => ({ pw_chokepoints: d.chokepoints })), 6 * 3600000));
+    }
+    if ((activeLayers as any).emergencies) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/aircraft-emergencies', d => ({ squawk_aircraft: d.aircraft })), 60000));
+    }
+    if ((activeLayers as any).disease) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/disease-outbreaks', d => ({ don_events: d.events })), 6 * 3600000));
+    }
+    if ((activeLayers as any).ucdp) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/ucdp', d => ({ ucdp_events: d.events })), 6 * 3600000));
+    }
+    if ((activeLayers as any).displacement) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/displacement', d => ({ dtm_events: d.events })), 12 * 3600000));
     }
     if ((activeLayers as any).launches) {
       intervals.push(setInterval(() => {

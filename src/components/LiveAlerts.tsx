@@ -715,6 +715,11 @@ export default function LiveAlerts({ data, onLocate, onWatchFeed, onRefresh, pin
     () => (data.news ?? []).map(toNews).filter((n): n is NewsAlert => n !== null).sort((a, b) => b.ts - a.ts),
     [data.news],
   );
+
+  const markets = useMemo(
+    () => ((data as any).prediction_markets ?? []).slice(0, 6),
+    [(data as any).prediction_markets],
+  );
   const quakes = useMemo(
     () => (data.earthquakes ?? []).map(toQuake).filter((q): q is QuakeAlert => q !== null).sort((a, b) => b.ts - a.ts).slice(0, 15),
     [data.earthquakes],
@@ -979,6 +984,25 @@ export default function LiveAlerts({ data, onLocate, onWatchFeed, onRefresh, pin
           </button>
         ))}
       </div>
+
+      {/* Prediction markets — Polymarket geopolitics odds */}
+      {markets.length > 0 && (tab === 'all' || tab === 'news') && (
+        <div className="rounded border border-[#2A2A28] bg-black/30 px-2 py-1.5">
+          <div className="flex items-center gap-1.5 mb-1">
+            <span className="text-[9px] font-mono tracking-widest text-[var(--gold-primary)]">PREDICTION MARKETS</span>
+            <span className="text-[8px] font-mono text-[#5C5A54]">POLYMARKET</span>
+          </div>
+          <div className="flex flex-col gap-0.5">
+            {markets.map((m: any) => (
+              <a key={m.id} href={m.url} target="_blank" rel="noopener noreferrer"
+                className="flex items-center justify-between gap-2 rounded px-1 -mx-1 py-0.5 hover:bg-[#2A2A28]/60 transition-colors">
+                <span className="text-[10px] text-[#C9C5BC] leading-tight line-clamp-1 flex-1">{m.title}</span>
+                <span className="text-[9px] font-mono text-[var(--cyan-primary)] whitespace-nowrap tabular-nums">{m.top_outcome}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Search and perspective */}
       <div className="flex gap-1.5">

@@ -73,7 +73,7 @@ const CLICKABLE_LAYERS: ReadonlySet<string> = new Set(['conflict-icons','cctv-do
   'transit-coverage-dots','fl-commercial','fl-private','fl-jets','fl-military','sel-ac-icon',
   'osm-dams-dots','osm-dc-dots','osm-mil-dots','osm-air-dots','osm-city-dots','disputed-areas-fill',
   'borders-countries-fill','borders-provinces-fill','osm-places-dots',
-  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs']);
+  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label']);
 
 /** The aircraft layers, their icons and the palette colour each is drawn in. */
 const FLIGHT_LAYERS: Record<string, [icon: string, colour: 'flightCivil' | 'flightPrivate' | 'flightGov' | 'flightMilitary']> = {
@@ -590,7 +590,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked','air-quality','aq-stations',
       'osm-dams', 'osm-datacenters', 'osm-military', 'osm-airports', 'osm-cities', 'disputed-areas',
       'borders-countries', 'borders-provinces', 'osm-places',
-      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana'];
+      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
 
       // DeFlock ALPR cameras — hourly MVT extracts, served with open CORS so
@@ -1099,6 +1099,63 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         layout: { 'text-field': ['get','aqi'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
           'text-offset': [0, 1.2], 'text-optional': true },
         paint: { 'text-color': '#ECEFF1', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // PortWatch chokepoints — daily vessel transits (IMF). Indonesia-adjacent
+      // straits glow amber; the rest stay steel.
+      map.addLayer({ id: 'portwatch-dots', type: 'circle', source: 'portwatch', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 5, 5, 8, 10, 12],
+        'circle-color': ['case', ['get','indonesia_adjacent'], '#FFB300', '#4FC3F7'],
+        'circle-opacity': 0.85,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'portwatch-label', type: 'symbol', source: 'portwatch', minzoom: 3,
+        layout: { 'text-field': ['get','name'], 'text-size': 10, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#ECEFF1', 'text-halo-color': '#0B0F14', 'text-halo-width': 1.2 } });
+
+      // Aircraft emergencies — squawk 7700/7600/7500 (adsb.lol). Red pulse.
+      map.addLayer({ id: 'emergencies-dots', type: 'circle', source: 'emergencies', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 6, 8, 10],
+        'circle-color': ['match', ['get','emergency'], 'general', '#FF1744', 'nordo', '#FF9100', 'unlawful', '#D500F9', '#FF1744'],
+        'circle-opacity': 0.95, 'circle-stroke-color': '#fff', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'emergencies-label', type: 'symbol', source: 'emergencies', minzoom: 5,
+        layout: { 'text-field': ['coalesce', ['get','flight'], ['get','registration'], '—'], 'text-size': 10, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.4], 'text-optional': true },
+        paint: { 'text-color': '#FFCDD2', 'text-halo-color': '#0B0F14', 'text-halo-width': 1.2 } });
+
+      // WHO Disease Outbreak News — red-orange dots at country centroid.
+      map.addLayer({ id: 'disease-dots', type: 'circle', source: 'disease', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 6, 6, 10],
+        'circle-color': '#E91E63', 'circle-opacity': 0.9,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'disease-label', type: 'symbol', source: 'disease', minzoom: 3,
+        layout: { 'text-field': ['get','disease_short'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#F8BBD0', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // UCDP armed-conflict events — death-scaled red dots.
+      map.addLayer({ id: 'ucdp-dots', type: 'circle', source: 'ucdp', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get','deaths_total'], 0, 4, 10, 8, 100, 14],
+        'circle-color': '#B71C1C', 'circle-opacity': 0.85,
+        'circle-stroke-color': '#FFCDD2', 'circle-stroke-width': 1,
+      }});
+      map.addLayer({ id: 'ucdp-label', type: 'symbol', source: 'ucdp', minzoom: 5,
+        layout: { 'text-field': ['concat', ['get','deaths_total'], ' dead'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#EF9A9A', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // IOM DTM displacement flows — amber dots.
+      map.addLayer({ id: 'displacement-dots', type: 'circle', source: 'displacement', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get','figures'], 0, 4, 10000, 9, 100000, 15],
+        'circle-color': '#FB8C00', 'circle-opacity': 0.85,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'displacement-label', type: 'symbol', source: 'displacement', minzoom: 4,
+        layout: { 'text-field': ['get','admin1'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#FFE0B2', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
 
       // Tropical cyclones — forecast cone, forecast + past track, eye marker.
       map.addLayer({ id: 'cyclones-cone', type: 'fill', source: 'cyclones', paint: {
@@ -2705,6 +2762,124 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     };
     const pnxViewer = (picId: string) => `https://api.panoramax.xyz/#${new URLSearchParams({ pic: picId, focus: 'pic' })}`;
 
+    // PortWatch chokepoint → daily transit breakdown.
+    map.on('click', 'portwatch-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: p.indonesia_adjacent ? '#FFB300' : '#4FC3F7',
+        kind: 'PORTWATCH · CHOKEPOINT',
+        chip: p.indonesia_adjacent ? { text: 'ID-ADJACENT', tone: 'orange' } : undefined,
+        title: String(p.name || 'Chokepoint'),
+        facts: [
+          { label: 'Date', value: p.date || '—' },
+          { label: 'Total transits', value: p.n_total != null ? Number(p.n_total).toLocaleString() : '—' },
+          { label: 'Containers', value: p.n_container != null ? Number(p.n_container).toLocaleString() : '—' },
+          { label: 'Tankers', value: p.n_tanker != null ? Number(p.n_tanker).toLocaleString() : '—' },
+          { label: 'Dry bulk', value: p.n_dry_bulk != null ? Number(p.n_dry_bulk).toLocaleString() : '—' },
+          { label: 'Capacity', value: p.capacity_mt != null ? `${Number(p.capacity_mt).toLocaleString()} MT` : '—' },
+        ],
+        source: 'IMF PortWatch',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 8)],
+      }));
+    });
+
+    // Aircraft emergency → squawk card.
+    map.on('click', 'emergencies-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const squawkLabel = { '7700': 'GENERAL EMERGENCY', '7600': 'RADIO FAILURE', '7500': 'HIJACK', '7400': 'EMERGENCY DESCENT', '7777': 'MILITARY' }[String(p.squawk)] || `SQUAWK ${p.squawk}`;
+      popup(c, popupCard({
+        accent: '#FF1744',
+        kind: 'AIRCRAFT EMERGENCY',
+        chip: { text: squawkLabel, tone: 'red' },
+        title: p.flight || p.registration || p.hex || 'Unknown aircraft',
+        facts: [
+          { label: 'Squawk', value: String(p.squawk || '—') },
+          { label: 'Type', value: p.type || '—' },
+          { label: 'Altitude', value: p.alt_baro != null ? `${Math.round(Number(p.alt_baro) * 0.3048)} m` : '—' },
+          { label: 'Ground speed', value: p.gs != null ? `${Math.round(Number(p.gs) * 1.852)} km/h` : '—' },
+          { label: 'Last seen', value: p.seen_s != null ? `${Math.round(Number(p.seen_s))}s ago` : '—' },
+        ],
+        source: 'adsb.lol',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 9)],
+      }));
+    });
+
+    // Disease outbreak → WHO DON card.
+    map.on('click', 'disease-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#E91E63',
+        kind: 'DISEASE OUTBREAK',
+        title: String(p.disease || p.title || 'Outbreak'),
+        subtitle: p.title && p.title !== p.disease ? String(p.title).slice(0, 120) : undefined,
+        facts: [
+          ...(p.summary ? [{ label: 'Summary', value: String(p.summary).slice(0, 500), wide: true }] : []),
+          { label: 'Published', value: p.published ? new Date(p.published).toISOString().slice(0, 10) : '—' },
+        ],
+        source: 'WHO Disease Outbreak News',
+        coords: c,
+        actions: [
+          ...(p.url ? [{ label: 'WHO report', href: String(p.url) }] : []),
+          satelliteView(c[0], c[1], 5),
+        ],
+        wide: true,
+      }));
+    });
+
+    // UCDP conflict event → casualties card.
+    map.on('click', 'ucdp-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#B71C1C',
+        kind: 'ARMED CONFLICT · UCDP',
+        chip: p.deaths_total > 0 ? { text: `${p.deaths_total} deaths`, tone: 'red' } : { text: 'NO DEATHS' },
+        title: `${p.side_a || '?'} vs ${p.side_b || '?'}`,
+        facts: [
+          { label: 'Period', value: p.date_start === p.date_end ? (p.date_start || '—') : `${p.date_start || '—'} → ${p.date_end || '—'}` },
+          { label: 'Total deaths', value: p.deaths_total != null ? Number(p.deaths_total).toLocaleString() : '—' },
+          { label: 'Civilians', value: p.deaths_civilians != null ? Number(p.deaths_civilians).toLocaleString() : '—' },
+          { label: 'Location', value: [p.region, p.country].filter(Boolean).join(', ') || p.where || '—' },
+        ],
+        source: 'UCDP Georeferenced Event Dataset',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 8)],
+        wide: true,
+      }));
+    });
+
+    // IOM DTM displacement → flow card.
+    map.on('click', 'displacement-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#FB8C00',
+        kind: 'DISPLACEMENT · IOM DTM',
+        chip: p.figures > 0 ? { text: `${Number(p.figures).toLocaleString()} displaced`, tone: 'orange' } : undefined,
+        title: String(p.admin1 || p.country || 'Displacement site'),
+        facts: [
+          { label: 'Displaced', value: p.figures != null ? Number(p.figures).toLocaleString() : '—' },
+          { label: 'Date', value: p.date || '—' },
+          { label: 'Type', value: p.event_type || '—' },
+          { label: 'Reason', value: p.reason || '—' },
+          { label: 'Country', value: p.country || '—' },
+        ],
+        source: 'IOM Displacement Tracking Matrix',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 9)],
+      }));
+    });
+
     map.on('click', 'panoramax-pics', e => {
       const p = e.features?.[0]?.properties;
       if (!p?.id) return;
@@ -3582,6 +3757,46 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       ? (data as any).aq_stations.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
   }, [mapReady, (data as any).aq_points, (data as any).aq_stations, (activeLayers as any).airquality, setGeo]);
 
+  // PortWatch chokepoints
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('portwatch', al.portwatch && d.pw_chokepoints
+      ? d.pw_chokepoints.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, ts: p.date ? Date.parse(p.date) : undefined } })) : []);
+  }, [mapReady, (data as any).pw_chokepoints, (activeLayers as any).portwatch, setGeo]);
+
+  // Aircraft emergencies (squawk)
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('emergencies', al.emergencies && d.squawk_aircraft
+      ? d.squawk_aircraft.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
+  }, [mapReady, (data as any).squawk_aircraft, (activeLayers as any).emergencies, setGeo]);
+
+  // WHO disease outbreaks
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('disease', al.disease && d.don_events
+      ? d.don_events.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, disease_short: (p.disease || p.title || '').split(' - ')[0].slice(0, 40), ts: p.published ? Date.parse(p.published) : undefined } })) : []);
+  }, [mapReady, (data as any).don_events, (activeLayers as any).disease, setGeo]);
+
+  // UCDP armed conflict events
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('ucdp', al.ucdp && d.ucdp_events
+      ? d.ucdp_events.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, ts: p.date_start ? Date.parse(p.date_start) : undefined } })) : []);
+  }, [mapReady, (data as any).ucdp_events, (activeLayers as any).ucdp, setGeo]);
+
+  // IOM DTM displacement
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('displacement', al.displacement && d.dtm_events
+      ? d.dtm_events.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, ts: p.date ? Date.parse(p.date) : undefined } })) : []);
+  }, [mapReady, (data as any).dtm_events, (activeLayers as any).displacement, setGeo]);
+
   /* ── Time playback — scrub hides features newer than the cutoff ── */
   const TIME_LAYERS: Record<string, any[] | null> = {
     'eq-circles': null,
@@ -3593,6 +3808,14 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     'gdelt-events-dots': null,
     'petabencana-dots': null,
     'petabencana-label': null,
+    'portwatch-dots': null,
+    'portwatch-label': null,
+    'disease-dots': null,
+    'disease-label': null,
+    'ucdp-dots': null,
+    'ucdp-label': null,
+    'displacement-dots': null,
+    'displacement-label': null,
     'launches-dots': null,
     'launches-label': null,
     'ship-dots': null,
@@ -3841,6 +4064,11 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['ghostmaps-fill','ghostmaps-line','ghostmaps-points','ghostmaps-label'], (activeLayers as any).ghostmaps);
     setVis(['petabencana-dots','petabencana-label'], (activeLayers as any).petabencana);
     setVis(['aq-dots','aq-stations-dots','aq-stations-label'], (activeLayers as any).airquality);
+    setVis(['portwatch-dots','portwatch-label'], (activeLayers as any).portwatch);
+    setVis(['emergencies-dots','emergencies-label'], (activeLayers as any).emergencies);
+    setVis(['disease-dots','disease-label'], (activeLayers as any).disease);
+    setVis(['ucdp-dots','ucdp-label'], (activeLayers as any).ucdp);
+    setVis(['displacement-dots','displacement-label'], (activeLayers as any).displacement);
     setVis(['panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs'], (activeLayers as any).streetlevel);
     setVis(['maritime-glow','maritime-dots','maritime-label'], activeLayers.maritime);
     setVis(['choke-glow','choke-dots','choke-label'], activeLayers.maritime);

@@ -74,6 +74,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'private', label: 'Private', dataKey: 'private_flights' },
       { key: 'jets', label: 'Private Jets', dataKey: 'private_jets' },
       { key: 'military', label: 'Military', dataKey: 'military_flights' },
+      { key: 'emergencies', label: 'Emergencies', description: 'Squawk 7700/7600/7500 · adsb.lol', dataKey: 'squawk_aircraft' },
       { key: 'airports', label: 'Airports', description: 'OurAirports · ~6k fields', dataKey: 'airport_sites' },
     ],
   },
@@ -84,6 +85,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
     layers: [
       { key: 'maritime', label: 'Maritime / Naval', dataKey: 'maritime_ships,maritime_ports,maritime_chokepoints' },
       { key: 'sdk_sea', label: 'Maritime Lines', dataKey: 'sdk_entities' },
+      { key: 'portwatch', label: 'PortWatch Chokepoints', description: 'IMF · daily vessel transits · Malacca/Sunda/Lombok', dataKey: 'pw_chokepoints' },
     ],
   },
   {
@@ -136,6 +138,8 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'airspace', label: 'Drone Airspace', description: 'FAA · prohibited + restricted zones · US', dataKey: 'airspace_zones' },
       { key: 'petabencana', label: 'PetaBencana', description: 'CogniCity/BNPB · crowdsourced disasters · Indonesia', dataKey: 'pb_reports' },
       { key: 'airquality', label: 'Air Quality', description: 'US AQI · CAMS grid + OpenAQ monitors', dataKey: 'aq_points' },
+      { key: 'disease', label: 'Disease Outbreaks', description: 'WHO DON · geocoded events', dataKey: 'don_events' },
+      { key: 'displacement', label: 'Displacement', description: 'IOM DTM · refugee flows', dataKey: 'dtm_events' },
       { key: 'trafficlive', label: 'Traffic (Live)', description: 'TomTom flow · real congestion · z8+', dataKey: '' },
     ],
   },
@@ -154,6 +158,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'global_incidents', label: 'Global Incidents', dataKey: 'gdelt' },
       { key: 'alert_pins', label: 'Live Alert Pins', dataKey: 'alert_pins' },
       { key: 'gdelt_events', label: 'GDELT Events', dataKey: 'gdelt_events' },
+      { key: 'ucdp', label: 'Armed Conflict', description: 'UCDP · georeferenced events + casualties', dataKey: 'ucdp_events' },
     ],
   },
   {
