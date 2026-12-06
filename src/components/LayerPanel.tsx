@@ -120,6 +120,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'cctv_previews', label: 'Live Previews', dataKey: '', parent: 'cctv' },
       { key: 'alpr', label: 'ALPR Cameras', description: 'DeFlock · plate readers · US + Canada', dataKey: '' },
       { key: 'streetlevel', label: 'Street Level', description: 'Mapillary + Panoramax · street photos', dataKey: '' },
+      { key: 'webcams', label: 'Windy Webcams', description: '70k global cams · live preview · viewport', dataKey: 'windy_webcams', requires: 'windy' },
       { key: 'live_news', label: 'Live News Feeds', dataKey: 'live_feeds' },
       { key: 'radio', label: 'Radio Stations', description: 'radio-browser · click a pin to listen', dataKey: 'radio_stations' },
     ],

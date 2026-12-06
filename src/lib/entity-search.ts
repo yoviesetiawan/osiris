@@ -65,6 +65,7 @@ const LAYERS: Record<string, LayerSpec> = {
   don_events: { group: 'Outbreak', zoom: 4, names: ['disease', 'title'], detail: (o) => o.published?.slice(0, 10) },
   ucdp_events: { group: 'Conflict', zoom: 6, names: ['side_a', 'side_b', 'where'], detail: (o) => join(o.deaths_total != null && `${o.deaths_total} deaths`, o.date_start) },
   dtm_events: { group: 'Displacement', zoom: 6, names: ['admin1', 'country'], detail: (o) => join(o.figures != null && `${o.figures} displaced`, o.event_type) },
+  windy_webcams: { group: 'Webcam', zoom: 14, names: ['title'], detail: (o) => join(o.city, o.country) },
   fire_perimeters: { group: 'Fire', zoom: 10, detail: (o) => join(o.acres && `${Math.round(o.acres).toLocaleString()} ac`, o.containment != null && `${o.containment}% contained`) },
   airspace_zones: { group: 'Airspace', zoom: 9, detail: (o) => join(o.type, o.altitude) },
   cyclone_storms: { group: 'Cyclone', zoom: 6, detail: (o) => join(o.basin, o.wind_kt && `${o.wind_kt} kt`) },

@@ -601,6 +601,8 @@ export default function Dashboard() {
     disease: false,
     ucdp: false,
     displacement: false,
+    /* Windy webcams — viewport-scoped clusters (api/webcams, needs WINDY_API_KEY). */
+    webcams: false,
     /* Panoramax street-level photo coverage — self-loading vector tiles. */
     streetlevel: false,
     global_incidents: true,
@@ -842,6 +844,10 @@ export default function Dashboard() {
       .then(r => (r.ok ? r.json() : null))
       .then(p => { if (p) setCapabilities(c => ({ ...c, cloudflare: !!p.configured })); })
       .catch(() => { /* leave the layer hidden */ });
+    fetch('/api/webcams?probe=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then(p => { if (p) setCapabilities(c => ({ ...c, windy: !!p.configured })); })
+      .catch(() => { /* leave the layer hidden */ });
 
     // Once the user interacts, a late IP-location response must not steal the
     // camera back. The request is also cancelled when this page unmounts.
@@ -933,6 +939,29 @@ export default function Dashboard() {
     fetchEndpoint(`/api/air-quality/stations?bbox=${w},${s},${e},${n}`,
       d => ({ aq_stations: d.stations }));
   }, [activeLayers, aqBoundsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /* Windy webcams follow the viewport AND zoom — clusters are computed per
+     view. Preview image tokens expire in ~10 min on the free tier, so the
+     layer also re-fetches on an 8-minute tick while it is on. */
+  const [wcTick, setWcTick] = useState(0);
+  const wcBoundsKey = mapCenter?.bounds
+    ? [mapCenter.bounds.west, mapCenter.bounds.south, mapCenter.bounds.east, mapCenter.bounds.north].map(x => Math.round(x * 4) / 4).join(',')
+    : null;
+  useEffect(() => {
+    if (!(activeLayers as any).webcams) return;
+    const id = setInterval(() => setWcTick(t => t + 1), 8 * 60_000);
+    return () => clearInterval(id);
+  }, [activeLayers]);
+  useEffect(() => {
+    if (!(activeLayers as any).webcams || !capabilities.windy || !wcBoundsKey || !mapCenter?.bounds) return;
+    const b = mapCenter.bounds;
+    const w = Math.max(-180, b.west), e = Math.min(180, b.east);
+    const s = Math.max(-85, b.south), n = Math.min(85, b.north);
+    if (e - w > 170 || n - s > 80 || e <= w || n <= s) return;
+    const z = Math.round(mapView.zoom * 2) / 2;
+    fetchEndpoint(`/api/webcams?bbox=${w},${s},${e},${n}&z=${z}`,
+      d => ({ windy_webcams: d.webcams ?? [] }));
+  }, [activeLayers, wcBoundsKey, wcTick, capabilities.windy, mapView.zoom]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Global Stats Fetch
   useEffect(() => {

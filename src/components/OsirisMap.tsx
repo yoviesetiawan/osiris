@@ -73,7 +73,7 @@ const CLICKABLE_LAYERS: ReadonlySet<string> = new Set(['conflict-icons','cctv-do
   'transit-coverage-dots','fl-commercial','fl-private','fl-jets','fl-military','sel-ac-icon',
   'osm-dams-dots','osm-dc-dots','osm-mil-dots','osm-air-dots','osm-city-dots','disputed-areas-fill',
   'borders-countries-fill','borders-provinces-fill','osm-places-dots',
-  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label']);
+  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label','webcams-dots','webcams-label']);
 
 /** The aircraft layers, their icons and the palette colour each is drawn in. */
 const FLIGHT_LAYERS: Record<string, [icon: string, colour: 'flightCivil' | 'flightPrivate' | 'flightGov' | 'flightMilitary']> = {
@@ -590,7 +590,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked','air-quality','aq-stations',
       'osm-dams', 'osm-datacenters', 'osm-military', 'osm-airports', 'osm-cities', 'disputed-areas',
       'borders-countries', 'borders-provinces', 'osm-places',
-      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement'];
+      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
 
       // DeFlock ALPR cameras — hourly MVT extracts, served with open CORS so
@@ -1156,6 +1156,18 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         layout: { 'text-field': ['get','admin1'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
           'text-offset': [0, 1.3], 'text-optional': true },
         paint: { 'text-color': '#FFE0B2', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Windy webcams — global public cams, viewport-scoped clusters.
+      // Dot grows with clusterSize so dense areas read as bigger markers.
+      map.addLayer({ id: 'webcams-dots', type: 'circle', source: 'windy-webcams', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get','cluster_size'], 1, 3.5, 5, 5.5, 25, 10],
+        'circle-color': '#4DD0E1', 'circle-opacity': 0.9,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'webcams-label', type: 'symbol', source: 'windy-webcams', minzoom: 9,
+        layout: { 'text-field': ['get','city'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#B2EBF2', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
 
       // Tropical cyclones — forecast cone, forecast + past track, eye marker.
       map.addLayer({ id: 'cyclones-cone', type: 'fill', source: 'cyclones', paint: {
@@ -2880,6 +2892,34 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       }));
     });
 
+    // Windy webcam → live preview card (image URLs are short-lived tokens,
+    // so the card is only as fresh as the viewport fetch that produced it).
+    map.on('click', 'webcams-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const img = p.preview ? safeUrl(String(p.preview)) : (p.thumb ? safeUrl(String(p.thumb)) : null);
+      popup(c, popupCard({
+        accent: '#4DD0E1',
+        kind: 'WEBCAM · WINDY',
+        chip: p.cluster_size > 1 ? { text: `${p.cluster_size} cams in area`, tone: 'blue' } : undefined,
+        title: String(p.title || 'Webcam'),
+        facts: [
+          { label: 'Location', value: [p.city, p.region, p.country].filter(Boolean).join(', ') || '—' },
+          ...(p.views != null ? [{ label: 'Views', value: Number(p.views).toLocaleString() }] : []),
+          { label: 'Updated', value: p.updated ? relativeTime(p.updated) : '—' },
+        ],
+        media: img ? `<img src="${img}" alt="Webcam preview" style="width:100%;border-radius:4px;display:block" loading="lazy">` : undefined,
+        source: 'Windy Webcams',
+        coords: c,
+        actions: [
+          { label: 'Open on Windy', href: `https://www.windy.com/webcams/${p.webcam_id}` },
+          satelliteView(c[0], c[1], 14),
+        ],
+        wide: !!img,
+      }));
+    });
+
     map.on('click', 'panoramax-pics', e => {
       const p = e.features?.[0]?.properties;
       if (!p?.id) return;
@@ -3797,6 +3837,14 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       ? d.dtm_events.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, ts: p.date ? Date.parse(p.date) : undefined } })) : []);
   }, [mapReady, (data as any).dtm_events, (activeLayers as any).displacement, setGeo]);
 
+  // Windy webcams — viewport-scoped clusters straight through.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('windy-webcams', al.webcams && d.windy_webcams
+      ? d.windy_webcams.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, ts: p.updated ? Date.parse(p.updated) : undefined } })) : []);
+  }, [mapReady, (data as any).windy_webcams, (activeLayers as any).webcams, setGeo]);
+
   /* ── Time playback — scrub hides features newer than the cutoff ── */
   const TIME_LAYERS: Record<string, any[] | null> = {
     'eq-circles': null,
@@ -3816,6 +3864,8 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     'ucdp-label': null,
     'displacement-dots': null,
     'displacement-label': null,
+    'webcams-dots': null,
+    'webcams-label': null,
     'launches-dots': null,
     'launches-label': null,
     'ship-dots': null,
@@ -4069,6 +4119,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['disease-dots','disease-label'], (activeLayers as any).disease);
     setVis(['ucdp-dots','ucdp-label'], (activeLayers as any).ucdp);
     setVis(['displacement-dots','displacement-label'], (activeLayers as any).displacement);
+    setVis(['webcams-dots','webcams-label'], (activeLayers as any).webcams);
     setVis(['panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs'], (activeLayers as any).streetlevel);
     setVis(['maritime-glow','maritime-dots','maritime-label'], activeLayers.maritime);
     setVis(['choke-glow','choke-dots','choke-label'], activeLayers.maritime);
