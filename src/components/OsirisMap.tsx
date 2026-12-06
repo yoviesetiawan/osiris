@@ -37,6 +37,7 @@ import { attachTerrain, type TerrainStatus } from '@/lib/map-terrain';
 
 import { applyMapProjection } from '@/lib/map-projection';
 import { attachTransit, type TransitStatus } from '@/lib/transit-layer';
+import { attachTraffic, type TrafficStatus } from '@/lib/traffic-layer';
 import { installReliefProtocol } from '@/lib/lidar/relief-tiles';
 import { BASEMAP_PROTOCOL, basemapRequestUrl, basemapTileLoader } from '@/lib/basemap/tile-backup';
 import { syncLidarLayers } from '@/lib/lidar/map-layers';
@@ -52,6 +53,10 @@ interface SatelliteRow {
   mission?: string;
   category?: string;
   noradId?: string;
+  operator?: string;
+  owner?: string;
+  purpose?: string;
+  sensor?: string;
 }
 import 'maplibre-gl/dist/maplibre-gl.css';
 
@@ -65,7 +70,10 @@ const CLICKABLE_LAYERS: ReadonlySet<string> = new Set(['conflict-icons','cctv-do
   'balloon-dots','rad-dots','ship-dots','sweep-device-dots','scan-targets-dots',
   'sdk-sea','sdk-air','sdk-intel','malware-dots','cyber-heads','gdelt-events-dots',
   'cf-outage-dots','cf-attack-dots','flight-dots','military-dots','jet-dots','private-dots','alert-pin-dots',
-  'transit-coverage-dots','fl-commercial','fl-private','fl-jets','fl-military','sel-ac-icon']);
+  'transit-coverage-dots','fl-commercial','fl-private','fl-jets','fl-military','sel-ac-icon',
+  'osm-dams-dots','osm-dc-dots','osm-mil-dots','osm-air-dots','osm-city-dots','disputed-areas-fill',
+  'borders-countries-fill','borders-provinces-fill','osm-places-dots',
+  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs']);
 
 /** The aircraft layers, their icons and the palette colour each is drawn in. */
 const FLIGHT_LAYERS: Record<string, [icon: string, colour: 'flightCivil' | 'flightPrivate' | 'flightGov' | 'flightMilitary']> = {
@@ -152,6 +160,7 @@ interface OsirisMapProps {
   onMapCenter?: (coords: { lat: number; lng: number; bounds?: { west: number; south: number; east: number; north: number } }) => void;
   /** What the Live Transit layer can see, for the layer panel; null while it is off. */
   onTransitStatus?: (status: TransitStatus | null) => void;
+  onTrafficStatus?: (status: TrafficStatus | null) => void;
   /** Active turn-by-turn route drawn as a line with origin/destination pins. */
   route?: {
     geometry: { type: 'LineString'; coordinates: [number, number][] };
@@ -262,7 +271,7 @@ interface AlertPinFeature {
   properties: AlertPinProps;
 }
 
-function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightClick, onViewStateChange, onReady, flyToLocation, alertPinIds = null, projection = 'globe', terrainEnabled = false, terrainRetry = 0, terrainFocus = 0, onTerrainStatusChange, onLayerOff, mapStyle = 'dark', sweepData, scanTargets = [], demoMode = false, theme = 'core', drawnPolygons = [], arcgisLayers = [], lidar = null, drawMode = null, onDrawComplete, onDrawProgress, onDrawCancel, drawCommand = null, onMapCenter, onTransitStatus, route = null, userLocation = null, followUser = false, onFollowInterrupt, navigating = false, aircraftAirports = {}, onOiGlobe, onOiSelect, onOiHover, onOiFollow, oiHighlight = null, pickedCameras = NO_CAMERAS }: OsirisMapProps) {
+function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightClick, onViewStateChange, onReady, flyToLocation, alertPinIds = null, projection = 'globe', terrainEnabled = false, terrainRetry = 0, terrainFocus = 0, onTerrainStatusChange, onLayerOff, mapStyle = 'dark', sweepData, scanTargets = [], demoMode = false, theme = 'core', drawnPolygons = [], arcgisLayers = [], lidar = null, drawMode = null, onDrawComplete, onDrawProgress, onDrawCancel, drawCommand = null, onMapCenter, onTransitStatus, onTrafficStatus, route = null, userLocation = null, followUser = false, onFollowInterrupt, navigating = false, aircraftAirports = {}, onOiGlobe, onOiSelect, onOiHover, onOiFollow, oiHighlight = null, pickedCameras = NO_CAMERAS }: OsirisMapProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const popupRef = useRef<maplibregl.Popup | null>(null);
@@ -332,6 +341,16 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
   }, []);
 
   const [selectedAircraft, setSelectedAircraft] = useState<AircraftSelection | null>(null);
+  /** The internet-radio station currently playing in the mini tuner bar. */
+  const [radioNow, setRadioNow] = useState<{ name: string; url: string; country?: string } | null>(null);
+  const radioAudioRef = useRef<HTMLAudioElement | null>(null);
+  const stopRadio = useCallback(() => {
+    radioAudioRef.current?.pause();
+    radioAudioRef.current = null;
+    setRadioNow(null);
+  }, []);
+  // No orphaned stream survives an unmount.
+  useEffect(() => () => { radioAudioRef.current?.pause(); radioAudioRef.current = null; }, []);
   /** The flight to a clicked aircraft, so its first live fix can finish it where the aircraft really is. */
   const acFlightRef = useRef<{ at: number; zoom: number } | null>(null);
   /** Selects an aircraft: its own live marker takes over from the feed's, which would sit where the feed last put it. */
@@ -566,8 +585,34 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       createDot(map, 'dot-fire', isGhost ? phantomPurple : '#E65100', 10);
       createDot(map, 'dot-cctv', cameraColor, 10);
 
-      const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked'];
+      const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked',
+      'osm-dams', 'osm-datacenters', 'osm-military', 'osm-airports', 'osm-cities', 'disputed-areas',
+      'borders-countries', 'borders-provinces', 'osm-places',
+      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
+
+      // DeFlock ALPR cameras — hourly MVT extracts, served with open CORS so
+      // the browser reads the tiles straight from dontgetflocked.com.
+      for (const cc of ['us', 'ca']) map.addSource(`alpr-${cc}`, { type: 'vector', url: `https://tiles.dontgetflocked.com/cameras-${cc}-hourly.json` });
+
+      // Panoramax street-level imagery — open coverage tiles, CORS-free like
+      // ALPR. Sequences draw as lines z7+, individual photos as dots z14+.
+      map.addSource('panoramax', { type: 'vector', maxzoom: 15, tiles: ['https://api.panoramax.xyz/api/map/{z}/{x}/{y}.mvt'] });
+
+      // Mapillary street-level coverage — same idea, second provider. The
+      // token stays behind our proxy; dense cities serve ~10 MB z14 tiles.
+      map.addSource('mapillary', { type: 'vector', maxzoom: 14, tiles: ['/api/mapillary/{z}/{x}/{y}.pbf'] });
+
+      // NASA GIBS near-real-time true-color imagery — VIIRS NOAA-20 250 m,
+      // refreshed daily; 'default' time serves the newest completed day.
+      map.addSource('gibs-imagery', { type: 'raster', tileSize: 256, attribution: 'Imagery: NASA GIBS · VIIRS NOAA-20', tiles: [
+        'https://gibs-a.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/default/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg',
+        'https://gibs-b.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/default/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg',
+        'https://gibs-c.earthdata.nasa.gov/wmts/epsg3857/best/VIIRS_NOAA20_CorrectedReflectance_TrueColor/default/default/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg',
+      ]});
+      map.addLayer({ id: 'gibs-imagery-tiles', type: 'raster', source: 'gibs-imagery', paint: {
+        'raster-opacity': 0.9, 'raster-fade-duration': 300,
+      }});
 
       // ── FLIGHT ROUTE VISUALIZATION SOURCES & LAYERS ──
 
@@ -804,6 +849,271 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         'text-field': ['get','name'], 'text-size': 9, 'text-font': ['Noto Sans Regular'],
         'text-offset': [0, 2], 'text-max-width': 14, 'text-allow-overlap': false,
       }, paint: { 'text-color': ['case', ['in', 'SEISMIC RISK', ['get', 'status']], '#E65100', '#26A69A'], 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.7 }});
+
+      // OSM site datasets — dams, data centres, named military sites (api/osm-sites).
+      map.addLayer({ id: 'osm-dams-dots', type: 'circle', source: 'osm-dams', paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 1,2.5, 8,5, 14,8],
+        'circle-color': '#4FC3F7', 'circle-opacity': 0.8,
+        'circle-stroke-width': 1, 'circle-stroke-color': '#4FC3F7', 'circle-stroke-opacity': 0.3,
+      }});
+      map.addLayer({ id: 'osm-dams-label', type: 'symbol', source: 'osm-dams', minzoom: 8, layout: {
+        'text-field': ['get','name'], 'text-size': 9, 'text-font': ['Noto Sans Regular'],
+        'text-offset': [0, 1.8], 'text-max-width': 14, 'text-allow-overlap': false,
+      }, paint: { 'text-color': '#4FC3F7', 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.7 }});
+      map.addLayer({ id: 'osm-dc-dots', type: 'circle', source: 'osm-datacenters', paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 1,2, 8,4, 14,7],
+        'circle-color': '#AB47BC', 'circle-opacity': 0.8,
+        'circle-stroke-width': 1, 'circle-stroke-color': '#AB47BC', 'circle-stroke-opacity': 0.3,
+      }});
+      map.addLayer({ id: 'osm-dc-label', type: 'symbol', source: 'osm-datacenters', minzoom: 9, layout: {
+        'text-field': ['get','name'], 'text-size': 9, 'text-font': ['Noto Sans Regular'],
+        'text-offset': [0, 1.8], 'text-max-width': 14, 'text-allow-overlap': false,
+      }, paint: { 'text-color': '#AB47BC', 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.7 }});
+      map.addLayer({ id: 'osm-mil-dots', type: 'circle', source: 'osm-military', paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 1,1.8, 8,3.5, 14,6],
+        'circle-color': '#EF5350', 'circle-opacity': 0.75,
+        'circle-stroke-width': 1, 'circle-stroke-color': '#EF5350', 'circle-stroke-opacity': 0.3,
+      }});
+      map.addLayer({ id: 'osm-mil-label', type: 'symbol', source: 'osm-military', minzoom: 9, layout: {
+        'text-field': ['get','name'], 'text-size': 9, 'text-font': ['Noto Sans Regular'],
+        'text-offset': [0, 1.8], 'text-max-width': 14, 'text-allow-overlap': false,
+      }, paint: { 'text-color': '#EF5350', 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.7 }});
+
+      // Airports (OurAirports) and cities ≥15k pop (Wikidata), plus Natural
+      // Earth disputed areas drawn as hatched-style fills with outlines.
+      map.addLayer({ id: 'osm-air-dots', type: 'circle', source: 'osm-airports', minzoom: 4, paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 4,1.5, 8,3.5, 14,6],
+        'circle-color': '#FFB300', 'circle-opacity': 0.8,
+        'circle-stroke-width': 1, 'circle-stroke-color': '#FFB300', 'circle-stroke-opacity': 0.3,
+      }});
+      map.addLayer({ id: 'osm-air-label', type: 'symbol', source: 'osm-airports', minzoom: 7, layout: {
+        'text-field': ['get','name'], 'text-size': 9, 'text-font': ['Noto Sans Regular'],
+        'text-offset': [0, 1.6], 'text-max-width': 14, 'text-allow-overlap': false,
+      }, paint: { 'text-color': '#FFB300', 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.7 }});
+      map.addLayer({ id: 'osm-city-dots', type: 'circle', source: 'osm-cities', minzoom: 3, paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 3,1.2, 8,2.5, 14,4],
+        'circle-color': '#B0BEC5', 'circle-opacity': 0.7,
+      }});
+      map.addLayer({ id: 'osm-city-label', type: 'symbol', source: 'osm-cities', minzoom: 5, layout: {
+        'text-field': ['get','name'], 'text-size': 10, 'text-font': ['Noto Sans Regular'],
+        'text-offset': [0, 1.2], 'text-max-width': 14, 'text-allow-overlap': false,
+      }, paint: { 'text-color': '#CFD8DC', 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.75 }});
+      map.addLayer({ id: 'disputed-areas-fill', type: 'fill', source: 'disputed-areas', paint: {
+        'fill-color': '#FF6D00', 'fill-opacity': 0.12,
+      }});
+      map.addLayer({ id: 'disputed-areas-line', type: 'line', source: 'disputed-areas', paint: {
+        'line-color': '#FF6D00', 'line-width': 1.5, 'line-dasharray': [2, 1.5], 'line-opacity': 0.8,
+      }});
+      map.addLayer({ id: 'disputed-areas-label', type: 'symbol', source: 'disputed-areas', minzoom: 3, layout: {
+        'text-field': ['get','name'], 'text-size': 10, 'text-font': ['Noto Sans Regular'],
+        'text-transform': 'uppercase', 'text-max-width': 12, 'text-allow-overlap': false,
+        'symbol-placement': 'point',
+      }, paint: { 'text-color': '#FF8A50', 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.75 }});
+
+      // Natural Earth boundaries — countries always visible, provinces from z3.
+      // The faint fill exists to catch clicks; the basemap already labels, so
+      // these layers stay outlines rather than re-drawing names.
+      map.addLayer({ id: 'borders-countries-fill', type: 'fill', source: 'borders-countries', paint: {
+        'fill-color': '#7C8DB0', 'fill-opacity': 0.05,
+      }});
+      map.addLayer({ id: 'borders-countries-line', type: 'line', source: 'borders-countries', paint: {
+        'line-color': '#8FA3CF', 'line-width': ['interpolate',['linear'],['zoom'], 1,0.6, 6,1.2], 'line-opacity': 0.6,
+      }});
+      map.addLayer({ id: 'borders-provinces-fill', type: 'fill', source: 'borders-provinces', minzoom: 3, paint: {
+        'fill-color': '#6B7A9E', 'fill-opacity': 0.04,
+      }});
+      map.addLayer({ id: 'borders-provinces-line', type: 'line', source: 'borders-provinces', minzoom: 3, paint: {
+        'line-color': '#6B7A9E', 'line-width': ['interpolate',['linear'],['zoom'], 3,0.4, 8,1], 'line-opacity': 0.55,
+        'line-dasharray': [3, 2],
+      }});
+      map.addLayer({ id: 'osm-places-dots', type: 'circle', source: 'osm-places', minzoom: 3, paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 3,1.4, 8,3, 14,5],
+        'circle-color': '#4DB6AC', 'circle-opacity': 0.75,
+      }});
+      map.addLayer({ id: 'osm-places-label', type: 'symbol', source: 'osm-places', minzoom: 4, layout: {
+        'text-field': ['get','name'], 'text-size': 10, 'text-font': ['Noto Sans Regular'],
+        'text-offset': [0, 1.3], 'text-max-width': 14, 'text-allow-overlap': false,
+      }, paint: { 'text-color': '#80CBC4', 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.75 }});
+
+      // GNSS interference — H3 hexes coloured by share of aircraft reporting
+      // degraded navigation accuracy (gpsjam.org banding).
+      map.addLayer({ id: 'gnss-cells-fill', type: 'fill', source: 'gnss', paint: {
+        'fill-color': ['match', ['get','band'], 'high','#E8453A', 'medium','#FFC453', '#2FBF71'],
+        'fill-opacity': ['match', ['get','band'], 'high',0.28, 'medium',0.16, 0.05],
+      }});
+      map.addLayer({ id: 'gnss-cells-line', type: 'line', source: 'gnss', paint: {
+        'line-color': ['match', ['get','band'], 'high','#E8453A', 'medium','#FFC453', '#2FBF71'],
+        'line-width': 0.6, 'line-opacity': ['match', ['get','band'], 'high',0.9, 'medium',0.6, 0.2],
+      }});
+
+      // ALPR surveillance cameras (DeFlock hourly extract) — one circle layer
+      // per country extract, coloured by vendor brand.
+      for (const cc of ['us', 'ca']) map.addLayer({ id: `alpr-${cc}-dots`, type: 'circle', source: `alpr-${cc}`, 'source-layer': 'cameras', minzoom: 3, paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 1.4, 8, 2.6, 12, 4.5, 15, 7],
+        'circle-color': ['match', ['downcase', ['coalesce', ['get', 'brand'], '']],
+          'flock', '#FF3355', 'flock safety', '#FF3355',
+          'motorola', '#AB47BC', 'motorola solutions', '#AB47BC',
+          'vigilant', '#FF9800', 'vigilant solutions', '#FF9800',
+          'genetec', '#26A69A', '#FF7096'],
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 3, 0.5, 8, 0.85],
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 0.7,
+      }});
+
+      // Wildfire perimeters — actual burn boundaries (NIFC WFIGS). Less
+      // contained = hotter fill; fully contained fades toward ember grey.
+      map.addLayer({ id: 'perimeters-fill', type: 'fill', source: 'fire-perimeters', paint: {
+        'fill-color': '#FF5722',
+        'fill-opacity': ['interpolate', ['linear'], ['coalesce', ['get', 'pctContained'], 0], 0, 0.35, 100, 0.10],
+      }});
+      map.addLayer({ id: 'perimeters-line', type: 'line', source: 'fire-perimeters', paint: {
+        'line-color': '#FF7043', 'line-width': 1.4, 'line-opacity': 0.9,
+      }});
+      map.addLayer({ id: 'perimeters-label', type: 'symbol', source: 'fire-perimeters', minzoom: 6, layout: {
+        'text-field': ['get', 'name'], 'text-size': 11, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+        'text-offset': [0, 0], 'text-anchor': 'center', 'text-optional': true,
+      }, paint: { 'text-color': '#FFCCBC', 'text-halo-color': '#0B0F14', 'text-halo-width': 1.2 } });
+
+      // Broadcast radio stations — coloured by category; click tunes in.
+      map.addLayer({ id: 'radio-dots', type: 'circle', source: 'radio', minzoom: 2.5, paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 2.5, 2, 8, 4, 14, 7],
+        'circle-color': ['match', ['get', 'cat'],
+          'scanner', '#FF3355', 'aviation', '#4DD0E1', 'marine', '#42A5F5',
+          'emergency', '#FFB300', 'news', '#FFD54F', '#9575CD'],
+        'circle-opacity': ['interpolate', ['linear'], ['zoom'], 2.5, 0.55, 8, 0.85],
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 0.8,
+      }});
+      map.addLayer({ id: 'radio-label', type: 'symbol', source: 'radio', minzoom: 10, layout: {
+        'text-field': ['get', 'name'], 'text-size': 10, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+        'text-offset': [0, 1], 'text-anchor': 'top', 'text-optional': true, 'text-max-width': 10,
+      }, paint: { 'text-color': '#D1C4E9', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // FAA special-use airspace — prohibited zones solid red, restricted amber.
+      map.addLayer({ id: 'airspace-fill', type: 'fill', source: 'drone-airspace', paint: {
+        'fill-color': ['match', ['get', 'type'], 'prohibited', '#E8453A', '#FFA726'],
+        'fill-opacity': ['match', ['get', 'type'], 'prohibited', 0.16, 0.10],
+      }});
+      map.addLayer({ id: 'airspace-line', type: 'line', source: 'drone-airspace', paint: {
+        'line-color': ['match', ['get', 'type'], 'prohibited', '#E8453A', '#FFA726'],
+        'line-width': 1.2, 'line-opacity': 0.8, 'line-dasharray': [3, 2],
+      }});
+      map.addLayer({ id: 'airspace-label', type: 'symbol', source: 'drone-airspace', minzoom: 7, layout: {
+        'text-field': ['get', 'name'], 'text-size': 10, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+        'text-optional': true,
+      }, paint: { 'text-color': '#FFAB91', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // TomTom live traffic flow — vector tiles proxied same-origin at
+      // /api/traffic-flow (key stays server-side). Level = current/free-flow
+      // speed (legacy `traffic_level`, Orbis `relative_speed`); same buckets
+      // and colors as the simulated congestion lines.
+      map.addSource('traffic-live', { type: 'vector', minzoom: 8, maxzoom: 16, tiles: [
+        `${window.location.origin}/api/traffic-flow/{z}/{x}/{y}.pbf`,
+      ]});
+      map.addLayer({ id: 'traffic-live-lines', type: 'line', source: 'traffic-live', 'source-layer': 'Traffic flow', minzoom: 8,
+        layout: { 'line-cap': 'round' },
+        paint: {
+          'line-color': ['case',
+            ['any', ['==', ['get', 'road_closure'], true], ['==', ['get', 'road_closure'], 'true']], '#7F1D1D',
+            ['>=', ['coalesce', ['get', 'traffic_level'], ['get', 'relative_speed'], 1], 0.85], '#2FBF71',
+            ['>=', ['coalesce', ['get', 'traffic_level'], ['get', 'relative_speed'], 1], 0.55], '#FFC453',
+            '#E8453A'],
+          'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 3, 16, 7],
+          'line-opacity': 0.85,
+        }});
+
+      // GhostMaps (S2 Underground) — KML style props first, product color as
+      // fallback so unstyled placemarks still separate by product.
+      const gmColor: any = ['coalesce',
+        ['get', 'icon-color'], ['get', 'stroke'], ['get', 'fill'],
+        ['match', ['get', 'product'],
+          'cip', '#4FC3F7', 'kinetic-30d', '#FF7043', 'border-crisis', '#AB47BC',
+          'iran-cip', '#66BB6A', 'iran-kinetic', '#EF5350', 'yemen-flot', '#FFA726',
+          '#26A69A']];
+      map.addLayer({ id: 'ghostmaps-fill', type: 'fill', source: 'ghost-maps',
+        filter: ['==', ['geometry-type'], 'Polygon'],
+        paint: { 'fill-color': gmColor, 'fill-opacity': ['*', ['coalesce', ['get', 'fill-opacity'], 1], 0.15] } });
+      map.addLayer({ id: 'ghostmaps-line', type: 'line', source: 'ghost-maps',
+        filter: ['any', ['==', ['geometry-type'], 'LineString'], ['==', ['geometry-type'], 'Polygon']],
+        paint: { 'line-color': gmColor, 'line-width': ['coalesce', ['get', 'stroke-width'], 1.5], 'line-opacity': ['coalesce', ['get', 'stroke-opacity'], 0.8] } });
+      map.addLayer({ id: 'ghostmaps-points', type: 'circle', source: 'ghost-maps',
+        filter: ['==', ['geometry-type'], 'Point'],
+        paint: { 'circle-color': gmColor, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 2, 6, 4, 12, 6],
+          'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1, 'circle-opacity': 0.9 } });
+      map.addLayer({ id: 'ghostmaps-label', type: 'symbol', source: 'ghost-maps', minzoom: 8,
+        filter: ['==', ['geometry-type'], 'Point'],
+        layout: { 'text-field': ['get', 'name'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 0.9], 'text-optional': true },
+        paint: { 'text-color': '#B0BEC5', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Panoramax street-level coverage — cyan tracks where open street
+      // photos exist; photo dots appear deep-zoomed (pictures live at z15).
+      map.addLayer({ id: 'panoramax-lines', type: 'line', source: 'panoramax', 'source-layer': 'sequences', minzoom: 7, paint: {
+        'line-color': '#26C6DA', 'line-width': ['interpolate', ['linear'], ['zoom'], 7, 1, 12, 2, 15, 3],
+        'line-opacity': 0.75,
+      } });
+      map.addLayer({ id: 'panoramax-pics', type: 'circle', source: 'panoramax', 'source-layer': 'pictures', minzoom: 14, paint: {
+        'circle-radius': 3, 'circle-color': '#26C6DA',
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1, 'circle-opacity': 0.95,
+      } });
+
+      // Mapillary — brand-green tracks + photo dots alongside Panoramax cyan.
+      map.addLayer({ id: 'mapillary-seq', type: 'line', source: 'mapillary', 'source-layer': 'sequence', minzoom: 5, paint: {
+        'line-color': '#05CB63', 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 1, 12, 2, 15, 3],
+        'line-opacity': 0.7,
+      } });
+      map.addLayer({ id: 'mapillary-imgs', type: 'circle', source: 'mapillary', 'source-layer': 'image', minzoom: 13, paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 13, 2, 15, 3.5], 'circle-color': '#05CB63',
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1, 'circle-opacity': 0.95,
+      } });
+
+      // PetaBencana — crowdsourced Indonesian disaster reports (CogniCity/BNPB).
+      // Colored by disaster_type; confirmed reports get a stronger ring.
+      const pbColor: any = ['match', ['get', 'disaster_type'],
+        'flood', '#42A5F5', 'fire', '#FF7043', 'haze', '#BDB76B', 'wind', '#4DD0E1',
+        'volcano', '#EF5350', 'earthquake', '#F9A825', 'road', '#90A4AE', '#AB47BC'];
+      map.addLayer({ id: 'petabencana-dots', type: 'circle', source: 'petabencana', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 2, 3, 6, 5, 12, 7],
+        'circle-color': pbColor, 'circle-opacity': 0.9,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1,
+      } });
+      map.addLayer({ id: 'petabencana-label', type: 'symbol', source: 'petabencana', minzoom: 8,
+        layout: { 'text-field': ['get', 'disaster_type'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.0], 'text-optional': true },
+        paint: { 'text-color': '#B0BEC5', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Tropical cyclones — forecast cone, forecast + past track, eye marker.
+      map.addLayer({ id: 'cyclones-cone', type: 'fill', source: 'cyclones', paint: {
+        'fill-color': '#F4511E', 'fill-opacity': 0.10,
+      }, filter: ['==', ['get','role'], 'cone']});
+      map.addLayer({ id: 'cyclones-cone-line', type: 'line', source: 'cyclones', paint: {
+        'line-color': '#F4511E', 'line-width': 1.2, 'line-dasharray': [2, 2], 'line-opacity': 0.7,
+      }, filter: ['==', ['get','role'], 'cone']});
+      map.addLayer({ id: 'cyclones-past', type: 'line', source: 'cyclones', paint: {
+        'line-color': '#FFAB91', 'line-width': 1.2, 'line-dasharray': [1.5, 2], 'line-opacity': 0.5,
+      }, filter: ['==', ['get','role'], 'past']});
+      map.addLayer({ id: 'cyclones-track', type: 'line', source: 'cyclones', paint: {
+        'line-color': '#FF7043', 'line-width': 1.6, 'line-opacity': 0.85,
+      }, filter: ['==', ['get','role'], 'track']});
+      map.addLayer({ id: 'cyclones-dots', type: 'circle', source: 'cyclones', filter: ['==', ['get','role'], 'eye'], paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 1,3, 6,7, 12,12],
+        'circle-color': ['interpolate',['linear'],['get','kt'], 30,'#FFB74D', 60,'#FF7043', 100,'#E53935', 140,'#B71C1C'],
+        'circle-opacity': 0.9, 'circle-stroke-width': 1.5, 'circle-stroke-color': '#FFF', 'circle-stroke-opacity': 0.4,
+      }});
+      map.addLayer({ id: 'cyclones-label', type: 'symbol', source: 'cyclones', filter: ['==', ['get','role'], 'eye'], layout: {
+        'text-field': ['concat', ['get','name'], '  ', ['get','cls']],
+        'text-size': 10, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, 1.6],
+        'text-max-width': 14, 'text-allow-overlap': true,
+      }, paint: { 'text-color': '#FF8A65', 'text-halo-color': '#000', 'text-halo-width': 1.5 }});
+
+      // Launch pads — upcoming orbital launches (Launch Library 2).
+      map.addLayer({ id: 'launches-dots', type: 'circle', source: 'launches', paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 1,2.5, 6,5, 12,9],
+        'circle-color': '#FF7043', 'circle-opacity': 0.9,
+        'circle-stroke-width': 1.2, 'circle-stroke-color': '#FF7043', 'circle-stroke-opacity': 0.4,
+      }});
+      map.addLayer({ id: 'launches-label', type: 'symbol', source: 'launches', minzoom: 4, layout: {
+        'text-field': ['get','name'], 'text-size': 9, 'text-font': ['Noto Sans Regular'],
+        'text-offset': [0, 1.5], 'text-max-width': 16, 'text-allow-overlap': false,
+      }, paint: { 'text-color': '#FFAB91', 'text-halo-color': '#000', 'text-halo-width': 1, 'text-opacity': 0.8 }});
 
       // Satellites.
       // Every satellite is drawn once, by the custom 3D layer below, at its
@@ -1708,7 +2018,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         ],
         list: { heading: 'Headlines that mention it', items: headlines.map(h => ({ text: h.title || '', href: h.url, meta: [h.source, relativeTime(h.published)].filter(Boolean).join(' · ') })) },
         note: count > 0 ? 'Zone and severity are kept by hand; the headlines are live.' : 'Zone and severity are kept by hand.',
-        source: 'OSIRIS watch list',
+        source: 'TALOS watch list',
         coords,
         actions: [{ label: 'Live map', href: p.sourceUrl }],
       }));
@@ -1741,9 +2051,9 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
             { label: 'From', value: p.fromName || 'Origin' },
             { label: 'To', value: p.toName || 'Destination' },
             { label: 'Domain', value: p.domain === 'SEA' ? 'Sea' : p.domain === 'AIR' ? 'Air' : 'Intelligence' },
-            { label: 'Source', value: p.source || 'OSIRIS' },
+            { label: 'Source', value: p.source || 'TALOS' },
           ],
-          source: 'OSIRIS SDK',
+          source: 'TALOS SDK',
           coords: [coords.lng, coords.lat],
           actions: [{ label: 'Open source', href: srcUrl }],
         }));
@@ -1813,7 +2123,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
           { label: 'Network', value: known(p.as), wide: true },
           { label: 'Type', value: self || ble ? '' : titleCase(String(p.type || '').replace(/_/g, ' ')) },
         ],
-        source: ble ? 'Bluetooth scan' : 'OSIRIS Recon',
+        source: ble ? 'Bluetooth scan' : 'TALOS Recon',
         coords,
         actions: isIp ? [{ label: 'Shodan host', href: `https://www.shodan.io/host/${encodeURIComponent(p.id)}` }] : [],
       }));
@@ -1837,7 +2147,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
           { label: 'Active threats', value: String(activeThreats.length), tone: activeThreats.length ? riskTone : undefined },
         ],
         list: { heading: 'Active threats', items: activeThreats.map(t => ({ text: String(t) })) },
-        source: 'OSIRIS supply chain',
+        source: 'TALOS supply chain',
         coords,
         actions: [satelliteView(coords[0], coords[1])],
       }));
@@ -2081,9 +2391,424 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         facts: [
           { label: 'Owner / operator', value: p.owner ? String(p.owner) : '', wide: true },
         ],
-        source: 'OSIRIS nuclear register',
+        source: 'TALOS nuclear register',
         coords,
         actions: [{ label: 'Reference', href: p.sourceUrl }, satelliteView(coords[0], coords[1], 14)],
+      }));
+    });
+
+    // ── OSM site datasets — dams, data centres, military sites ──
+    const osmSiteClick = (layerId: string, kind: string, accent: string) => {
+      map.on('click', layerId, e => {
+        const p = e.features?.[0]?.properties;
+        if (!p) return;
+        const coords = (e.features![0].geometry as any).coordinates;
+        popup(coords, popupCard({
+          accent,
+          kind,
+          title: p.name || kind,
+          facts: [
+            { label: 'Operator', value: p.operator ? String(p.operator) : '', wide: true },
+            { label: 'Detail', value: p.detail ? String(p.detail) : '', wide: true },
+          ].filter(f => f.value),
+          source: 'OpenStreetMap (ODbL)',
+          coords,
+          actions: [satelliteView(coords[0], coords[1], 14)],
+        }));
+      });
+    };
+    osmSiteClick('osm-dams-dots', 'DAM', '#4FC3F7');
+    osmSiteClick('osm-dc-dots', 'DATA CENTRE', '#AB47BC');
+    osmSiteClick('osm-mil-dots', 'MILITARY SITE', '#EF5350');
+    osmSiteClick('osm-air-dots', 'AIRPORT', '#FFB300');
+    osmSiteClick('osm-city-dots', 'CITY', '#B0BEC5');
+    osmSiteClick('osm-places-dots', 'PLACE', '#4DB6AC');
+
+    // Disputed territory polygons (Natural Earth, curated 11 areas).
+    map.on('click', 'disputed-areas-fill', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#FF6D00',
+        kind: 'DISPUTED AREA',
+        title: p.name || 'Disputed area',
+        facts: [
+          { label: 'Administered by', value: p.heldBy ? String(p.heldBy) : '', wide: true },
+          { label: 'Claimed by', value: p.claimedBy ? String(p.claimedBy) : '', wide: true },
+          { label: 'Note', value: p.note ? String(p.note) : '', wide: true },
+        ].filter(f => f.value),
+        source: 'Natural Earth (public domain)',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 8)],
+      }));
+    });
+
+    // Natural Earth boundary units — country / province click cards.
+    const borderClick = (layerId: string, kind: string, accent: string) => {
+      map.on('click', layerId, e => {
+        const p = e.features?.[0]?.properties;
+        if (!p) return;
+        const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+        popup(c, popupCard({
+          accent,
+          kind,
+          title: p.name || kind,
+          facts: [
+            { label: 'Type', value: p.type ? String(p.type) : '' },
+            { label: 'ISO', value: p.iso ? String(p.iso) : '' },
+            { label: 'Country', value: p.country ? String(p.country) : '' },
+          ].filter(f => f.value),
+          source: 'Natural Earth (public domain)',
+          coords: c,
+          actions: [satelliteView(c[0], c[1], 5)],
+        }));
+      });
+    };
+    borderClick('borders-countries-fill', 'COUNTRY', '#8FA3CF');
+    borderClick('borders-provinces-fill', 'PROVINCE / STATE', '#6B7A9E');
+
+    // GNSS interference cells — click a hexagon for its stats.
+    map.on('click', 'gnss-cells-fill', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: p.band === 'high' ? '#E8453A' : p.band === 'medium' ? '#FFC453' : '#2FBF71',
+        kind: 'GNSS INTERFERENCE',
+        title: p.band === 'high' ? 'Likely GPS jamming' : p.band === 'medium' ? 'Degraded navigation' : 'Nominal navigation',
+        facts: [
+          { label: 'Degraded aircraft', value: `${p.pct}%`, hint: `${p.bad} of ${p.total} reporting low accuracy` },
+          { label: 'Method', value: 'gpsjam.org banding', hint: 'H3 res-4 cell · ADS-B NIC/NACp' },
+          { label: 'Scope', value: 'All traffic', hint: 'airplanes.live + ADSBx · 24 h' },
+        ],
+        source: 'gpsjam.org daily aggregate',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 6)],
+      }));
+    });
+
+    // ALPR camera → surveillance card (vendor, operator, facing direction).
+    for (const layerId of ['alpr-us-dots', 'alpr-ca-dots']) {
+      map.on('click', layerId, e => {
+        const p = e.features?.[0]?.properties;
+        if (!p) return;
+        const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+        popup(c, popupCard({
+          accent: '#FF3355',
+          kind: 'ALPR CAMERA',
+          title: p.brand ? `${p.brand} camera` : 'Plate reader',
+          facts: [
+            { label: 'Brand', value: p.brand || 'Unknown', hint: p.operator || undefined },
+            { label: 'Facing', value: p.directionCardinal || (p.direction != null ? `${p.direction}°` : 'Unknown'), hint: p.directions ? `covers ${p.directions}` : undefined },
+            { label: 'Mount', value: p.mountType || 'Unknown', hint: p.surveillanceZone ? `${p.surveillanceZone} zone` : undefined },
+            { label: 'Mapped', value: p.osmTimestamp ? String(p.osmTimestamp).slice(0, 10) : 'Unknown', hint: 'OpenStreetMap survey' },
+          ],
+          source: 'DeFlock · dontgetflocked.com (OSM)',
+          coords: c,
+          actions: [satelliteView(c[0], c[1], 6)],
+        }));
+      });
+    }
+
+    // Wildfire perimeter → incident card (acreage, containment, personnel).
+    map.on('click', 'perimeters-fill', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const acres = Number.isFinite(p.acres) ? Number(p.acres).toLocaleString() : 'Unknown';
+      popup(c, popupCard({
+        accent: '#FF5722',
+        kind: 'WILDFIRE',
+        title: `${p.name || 'Unnamed'} Fire`,
+        facts: [
+          { label: 'Size', value: `${acres} acres`, hint: p.cause ? `Cause: ${p.cause}` : undefined },
+          { label: 'Contained', value: p.pctContained != null ? `${p.pctContained}%` : 'Unknown', hint: [p.county, p.state].filter(Boolean).join(', ') || undefined },
+          { label: 'Personnel', value: p.personnel != null ? `${p.personnel}` : 'Unknown', hint: p.discovered ? `discovered ${new Date(p.discovered).toISOString().slice(0, 10)}` : undefined },
+        ],
+        source: 'NIFC WFIGS · perimeters',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 6)],
+      }));
+    });
+
+    // Radio station → tuner card; clicking tunes the mini player in directly.
+    map.on('click', 'radio-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      if (p.url) {
+        radioAudioRef.current?.pause();
+        const audio = new Audio(p.url);
+        audio.crossOrigin = 'anonymous';
+        audio.play().catch(() => {});
+        radioAudioRef.current = audio;
+        setRadioNow({ name: p.name || 'Station', url: p.url, country: p.countryCode || undefined });
+      }
+      const actions: { label: string; href: string }[] = [];
+      if (p.homepage) actions.push({ label: 'Station site', href: p.homepage });
+      actions.push(satelliteView(c[0], c[1], 6));
+      popup(c, popupCard({
+        accent: p.cat === 'scanner' ? '#FF3355' : '#9575CD',
+        kind: `RADIO · ${String(p.cat || 'music').toUpperCase()}`,
+        title: p.name || 'Radio station',
+        facts: [
+          { label: 'Category', value: p.cat || 'music', hint: Array.isArray(p.tags) ? p.tags.slice(0, 4).join(', ') : undefined },
+          { label: 'Signal', value: [p.codec, p.bitrate ? `${p.bitrate}k` : null].filter(Boolean).join(' ') || 'Stream', hint: p.country || undefined },
+          { label: 'Popularity', value: `${p.clicks ?? 0} clicks`, hint: 'radio-browser community rank' },
+        ],
+        source: 'radio-browser.info',
+        coords: c,
+        actions,
+      }));
+    });
+
+    // Special-use airspace zone → restriction card (altitude block, schedule).
+    map.on('click', 'airspace-fill', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const feet = (v: any) => (v == null || v === '' ? null : `${Number(v).toLocaleString()} ft`);
+      popup(c, popupCard({
+        accent: p.type === 'prohibited' ? '#E8453A' : '#FFA726',
+        kind: p.type === 'prohibited' ? 'PROHIBITED AIRSPACE' : 'RESTRICTED AIRSPACE',
+        title: `${p.name || 'Unnamed'} · ${p.state || ''}`.trim(),
+        facts: [
+          { label: 'Altitude block', value: `${feet(p.lowerFt) ?? 'Surface'} → ${feet(p.upperFt) ?? 'Unlimited'}` },
+          { label: 'Times of use', value: p.timesOfUse || 'Continuous', hint: p.agent ? `Controlling: ${p.agent}` : undefined },
+          { label: 'Location', value: p.city || p.state || 'Unknown' },
+        ],
+        source: 'FAA Special Use Airspace',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 6)],
+      }));
+    });
+
+    // GhostMaps placemark → intel product card.
+    const gmClick = (e: any) => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#AB47BC',
+        kind: 'GHOSTMAPS · S2 UNDERGROUND',
+        title: p.name || 'Placemark',
+        facts: [
+          { label: 'Product', value: p.productTitle || p.product || 'GhostMaps' },
+          ...(p.description ? [{ label: 'Detail', value: p.description }] : []),
+        ],
+        source: 's2underground/GhostMaps',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 10)],
+      }));
+    };
+    map.on('click', 'ghostmaps-points', gmClick);
+    map.on('click', 'ghostmaps-fill', gmClick);
+    map.on('click', 'ghostmaps-line', gmClick);
+
+    // PetaBencana report → card with the reporter's photo when there is one.
+    map.on('click', 'petabencana-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const img = p.image_url ? safeUrl(String(p.image_url)) : null;
+      const pbAccent = { flood: '#42A5F5', fire: '#FF7043', haze: '#BDB76B', wind: '#4DD0E1', volcano: '#EF5350', earthquake: '#F9A825', road: '#90A4AE' }[String(p.disaster_type)] || '#AB47BC';
+      popup(c, popupCard({
+        accent: pbAccent,
+        kind: `PETABENCANA · ${String(p.disaster_type || 'report').toUpperCase()}`,
+        chip: p.status === 'confirmed' ? { text: 'CONFIRMED', tone: 'green' } : { text: 'UNCONFIRMED' },
+        title: p.text ? String(p.text).slice(0, 120) : `${titleCase(p.disaster_type || 'disaster')} report`,
+        facts: [
+          { label: 'Reported', value: p.created_at ? relativeTime(p.created_at) : 'recently', hint: p.region ? `region ${p.region}` : undefined },
+          ...(p.flood_depth != null ? [{ label: 'Depth', value: `${p.flood_depth} cm` }] : []),
+          { label: 'Via', value: p.source || 'cognicity' },
+        ],
+        media: img ? `<img src="${img}" alt="Report photo" style="width:100%;border-radius:4px;display:block" loading="lazy">` : undefined,
+        source: 'PetaBencana · CogniCity/BNPB',
+        coords: c,
+        actions: [
+          ...(p.report_url ? [{ label: 'Report', href: String(p.report_url) }] : []),
+          satelliteView(c[0], c[1], 10),
+        ],
+        wide: !!img,
+      }));
+    });
+
+    // Panoramax — a photo's thumbnail URL is derivable from its UUID:
+    // derivates/<hex[0:8] as dirs>/<rest of uuid>/thumb.jpg on the OSM-FR host.
+    const pnxFile = (id: string, kind: 'thumb' | 'sd') => {
+      const m = String(id).match(/^([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})-(.+)$/i);
+      return m ? `https://panoramax.openstreetmap.fr/derivates/${m[1]}/${m[2]}/${m[3]}/${m[4]}/${m[5]}/${kind}.jpg` : null;
+    };
+    const pnxViewer = (picId: string) => `https://api.panoramax.xyz/#${new URLSearchParams({ pic: picId, focus: 'pic' })}`;
+
+    map.on('click', 'panoramax-pics', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p?.id) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const img = pnxFile(String(p.id), 'sd');
+      popup(c, popupCard({
+        accent: '#26C6DA',
+        kind: 'STREET LEVEL · PANORAMAX',
+        chip: p.type === 'equirectangular' ? { text: '360°', tone: 'blue' } : undefined,
+        title: 'Street photo',
+        facts: [
+          { label: 'Captured', value: p.ts ? String(p.ts).slice(0, 10) : '—', hint: p.heading != null ? `facing ${Math.round(Number(p.heading))}°` : undefined },
+          { label: 'Camera', value: p.type === 'equirectangular' ? 'Panoramic' : 'Flat' },
+        ],
+        media: img ? `<img src="${img}" alt="Street photo" style="width:100%;border-radius:4px;display:block" loading="lazy">` : undefined,
+        source: 'Panoramax · open imagery',
+        coords: c,
+        actions: [{ label: 'Open viewer', href: pnxViewer(String(p.id)) }, satelliteView(c[0], c[1], 17)],
+        wide: !!img,
+      }));
+    });
+
+    // Sequence line → card with the collection's first photo fetched via STAC.
+    // A photo dot sitting on the same line wins over the track card.
+    map.on('click', 'panoramax-lines', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p?.id) return;
+      if (map.queryRenderedFeatures(e.point, { layers: ['panoramax-pics', 'mapillary-imgs'] }).length) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#26C6DA',
+        kind: 'STREET LEVEL · PANORAMAX',
+        title: 'Photo sequence',
+        facts: [
+          { label: 'Captured', value: p.date ? String(p.date).slice(0, 10) : '—' },
+          { label: 'Camera', value: p.type === 'equirectangular' ? 'Panoramic' : 'Flat' },
+        ],
+        source: 'Panoramax · open imagery',
+        coords: c,
+        actions: [{ label: 'Open viewer', href: `https://api.panoramax.xyz/#focus=map&map=17/${c[1].toFixed(5)}/${c[0].toFixed(5)}` }],
+      }));
+      fetch(`https://api.panoramax.xyz/api/collections/${encodeURIComponent(String(p.id))}/items?limit=1`)
+        .then(r => r.ok ? r.json() : null)
+        .then(d => {
+          const pic = d?.features?.[0];
+          if (!pic?.id) return;
+          const img = pnxFile(String(pic.id), 'sd');
+          popup(c, popupCard({
+            accent: '#26C6DA',
+            kind: 'STREET LEVEL · PANORAMAX',
+            title: 'Photo sequence',
+            facts: [
+              { label: 'Captured', value: p.date ? String(p.date).slice(0, 10) : '—', hint: pic.properties?.datetime ? `shot ${String(pic.properties.datetime).slice(0, 10)}` : undefined },
+              { label: 'Camera', value: p.type === 'equirectangular' ? 'Panoramic' : 'Flat' },
+            ],
+            media: img ? `<img src="${img}" alt="Street photo" style="width:100%;border-radius:4px;display:block" loading="lazy">` : undefined,
+            source: 'Panoramax · open imagery',
+            coords: c,
+            actions: [{ label: 'Open viewer', href: pnxViewer(String(pic.id)) }, satelliteView(c[0], c[1], 17)],
+            wide: !!img,
+          }));
+        }).catch(() => {});
+    });
+
+    // Mapillary photo dot → card; thumbnail resolves through our proxy
+    // (graph → CDN redirect) so the token never reaches the browser.
+    map.on('click', 'mapillary-imgs', e => {
+      const f = e.features?.[0];
+      const p = f?.properties;
+      const imgId = p?.id; // props.id is the real image key; f.id is tile-local
+      if (imgId == null || !p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#05CB63',
+        kind: 'STREET LEVEL · MAPILLARY',
+        chip: p.is_pano ? { text: '360°', tone: 'blue' } : undefined,
+        title: 'Street photo',
+        facts: [
+          { label: 'Captured', value: p.captured_at ? new Date(Number(p.captured_at)).toISOString().slice(0, 10) : '—', hint: p.compass_angle != null ? `facing ${Math.round(Number(p.compass_angle))}°` : undefined },
+          { label: 'Camera', value: p.is_pano ? 'Panoramic' : 'Flat' },
+        ],
+        media: `<img src="/api/mapillary-thumb/${imgId}" alt="Street photo" style="width:100%;border-radius:4px;display:block" loading="lazy">`,
+        source: 'Mapillary',
+        coords: c,
+        actions: [{ label: 'Open Mapillary', href: `https://www.mapillary.com/app/?pKey=${imgId}&focus=photo` }, satelliteView(c[0], c[1], 17)],
+        wide: true,
+      }));
+    });
+
+    // Mapillary track line → sequence card; a photo dot wins over the track.
+    map.on('click', 'mapillary-seq', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      if (map.queryRenderedFeatures(e.point, { layers: ['mapillary-imgs', 'panoramax-pics'] }).length) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#05CB63',
+        kind: 'STREET LEVEL · MAPILLARY',
+        title: 'Photo sequence',
+        facts: [
+          { label: 'Captured', value: p.captured_at ? new Date(Number(p.captured_at)).toISOString().slice(0, 10) : '—' },
+          { label: 'Camera', value: p.is_pano ? 'Panoramic' : 'Flat' },
+        ],
+        source: 'Mapillary',
+        coords: c,
+        actions: [{ label: 'Zoom in for photos', href: `https://www.mapillary.com/app/?lat=${c[1].toFixed(5)}&lng=${c[0].toFixed(5)}&z=17` }, satelliteView(c[0], c[1], 17)],
+      }));
+    });
+
+    // Cyclone eye / cone → storm card.
+    const cycloneClick = (layerId: string) => {
+      map.on('click', layerId, e => {
+        const p = e.features?.[0]?.properties;
+        if (!p) return;
+        const c: [number, number] = layerId === 'cyclones-dots'
+          ? (e.features![0].geometry as any).coordinates
+          : [e.lngLat.lng, e.lngLat.lat];
+        popup(c, popupCard({
+          accent: '#FF7043',
+          kind: 'TROPICAL CYCLONE',
+          title: p.name || 'Active storm',
+          subtitle: p.basin ? `Basin: ${String(p.basin).toUpperCase()}` : undefined,
+          stats: [
+            { label: 'Wind', value: p.kt ? `${p.kt}` : '', unit: 'kt' },
+            { label: 'Pressure', value: p.pressure ? `${p.pressure}` : '', unit: 'mb' },
+            { label: 'Motion', value: p.dir != null ? `${p.dir}°` : '', hint: p.spd ? `${p.spd} kt` : undefined },
+          ],
+          facts: [
+            { label: 'Classification', value: p.cls ? String(p.cls) : '' },
+            { label: 'Updated', value: p.updated ? String(p.updated) : '', wide: true },
+          ].filter(f => f.value),
+          source: 'NOAA National Hurricane Center',
+          coords: c,
+          actions: [satelliteView(c[0], c[1], 5)],
+        }));
+      });
+    };
+    cycloneClick('cyclones-dots');
+    cycloneClick('cyclones-cone');
+
+    // Launch pad → mission card.
+    map.on('click', 'launches-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = (e.features![0].geometry as any).coordinates;
+      const t0 = p.windowStart ? new Date(p.windowStart).getTime() : NaN;
+      const inH = Number.isFinite(t0) ? Math.max(0, Math.round((t0 - Date.now()) / 3600000)) : null;
+      popup(c, popupCard({
+        accent: '#FF7043',
+        kind: 'LAUNCH',
+        title: p.name || 'Upcoming launch',
+        subtitle: p.pad || undefined,
+        chip: p.live ? { text: 'LIVE', tone: 'red' } : undefined,
+        stats: [
+          { label: 'T-minus', value: inH != null ? (inH >= 24 ? `${Math.floor(inH / 24)}d ${inH % 24}h` : `${inH}h`) : '', hint: p.windowStart ? formatUtc(p.windowStart) || undefined : undefined },
+          { label: 'Provider', value: p.provider || '' },
+          { label: 'Status', value: p.status || '', hint: p.live ? 'webcast live' : undefined },
+        ],
+        facts: [
+          { label: 'Rocket', value: p.rocket ? String(p.rocket) : '' },
+          { label: 'Mission', value: p.mission ? String(p.mission) : '', hint: p.missionType ? String(p.missionType) : undefined },
+          { label: 'Window', value: p.windowStart ? `${formatUtc(p.windowStart)} → ${formatUtc(p.windowEnd)}` : '', wide: true },
+          { label: 'Site', value: [p.location, p.country].filter(Boolean).join(', ') || '', wide: true },
+        ].filter(f => f.value),
+        source: 'Launch Library 2 · thespacedevs',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 7)],
       }));
     });
 
@@ -2147,7 +2872,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
           { label: 'Risk', value: titleCase(p.risk || 'unknown'), tone: riskTone },
         ],
         facts: [{ label: 'Role', value: share ? '' : shareText, wide: true }],
-        source: ais ? 'OSIRIS · live AIS' : 'OSIRIS',
+        source: ais ? 'TALOS · live AIS' : 'TALOS',
         coords,
         actions: [satelliteView(coords[0], coords[1], 9)],
       }));
@@ -2660,6 +3385,130 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setGeo('infrastructure', activeLayers.infrastructure && data.infrastructure ? data.infrastructure.map((i: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [i.lng, i.lat] }, properties: { name: i.name, city: i.city, country: i.country, status: i.status, reactors: i.reactors, capacityMW: i.capacityMW, owner: i.owner, sourceUrl: i.sourceUrl ?? null } })) : []);
   }, [mapReady, data.infrastructure, activeLayers.infrastructure, setGeo]);
 
+  // OSM site datasets — dams, data centres, military sites (api/osm-sites).
+  useEffect(() => {
+    if (!mapReady) return;
+    const al = activeLayers as any;
+    const sites = (arr: any[]) => (arr ?? []).map((s: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lng, s.lat] }, properties: { name: s.name, kind: s.kind, operator: s.operator ?? null, detail: s.detail ?? null } }));
+    setGeo('osm-dams', al.dams && (data as any).dams_sites ? sites((data as any).dams_sites) : []);
+    setGeo('osm-datacenters', al.datacenters && (data as any).datacenter_sites ? sites((data as any).datacenter_sites) : []);
+    setGeo('osm-military', al.military_bases && (data as any).military_bases ? sites((data as any).military_bases) : []);
+    setGeo('osm-airports', al.airports && (data as any).airport_sites ? sites((data as any).airport_sites) : []);
+    setGeo('osm-cities', al.cities && (data as any).city_sites ? sites((data as any).city_sites) : []);
+    setGeo('osm-places', al.places && (data as any).place_sites ? sites((data as any).place_sites) : []);
+    setGeo('borders-countries', al.countries && (data as any).country_borders ? (data as any).country_borders : []);
+    setGeo('borders-provinces', al.provinces && (data as any).province_borders ? (data as any).province_borders : []);
+    setGeo('disputed-areas', al.disputed && (data as any).disputed_areas
+      ? (data as any).disputed_areas.map((a: any) => ({
+          type: 'Feature',
+          geometry: { type: 'MultiPolygon', coordinates: (a.rings ?? []).map((ring: number[][]) => [ring]) },
+          properties: { name: a.name, heldBy: a.heldBy ?? null, claimedBy: a.claimedBy ?? null, note: a.note ?? null },
+        }))
+      : []);
+  }, [mapReady, (data as any).dams_sites, (data as any).datacenter_sites, (data as any).military_bases, (data as any).airport_sites, (data as any).city_sites, (data as any).disputed_areas, (data as any).place_sites, (data as any).country_borders, (data as any).province_borders, (activeLayers as any).dams, (activeLayers as any).datacenters, (activeLayers as any).military_bases, (activeLayers as any).airports, (activeLayers as any).cities, (activeLayers as any).disputed, (activeLayers as any).places, (activeLayers as any).countries, (activeLayers as any).provinces, setGeo]);
+
+  // GNSS interference cells (H3 hexes) + cyclones + launch pads.
+  useEffect(() => {
+    if (!mapReady) return;
+    const al = activeLayers as any;
+    let gnssCancelled = false;
+    if (al.gnss && (data as any).gnss_cells) {
+      // ~46k daily gpsjam cells arrive as {h3, good, bad} — decode boundaries
+      // client-side; h3-js is imported lazily so it costs nothing off-layer.
+      import('h3-js').then(({ cellToBoundary }) => {
+        if (gnssCancelled) return;
+        setGeo('gnss', (data as any).gnss_cells.map((c: any) => {
+          const ring = cellToBoundary(c.h3).map(([la, lo]) => [lo, la]);
+          ring.push(ring[0]);
+          return {
+            type: 'Feature',
+            geometry: { type: 'Polygon', coordinates: [ring] },
+            properties: { cell: c.h3, total: c.good + c.bad, bad: c.bad, pct: c.pct, band: c.band },
+          };
+        }));
+      }).catch(() => {});
+    } else {
+      setGeo('gnss', []);
+    }
+
+    const storms: any[] = [];
+    if (al.cyclones) for (const s of (data as any).cyclone_storms ?? []) {
+      if (s.cone) storms.push({ type: 'Feature', geometry: { type: 'MultiPolygon', coordinates: [s.cone] }, properties: { role: 'cone', name: s.name, id: s.id } });
+      if (s.track) storms.push({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: s.track }, properties: { role: 'track', name: s.name, id: s.id } });
+      if (s.pastTrack) storms.push({ type: 'Feature', geometry: { type: 'MultiLineString', coordinates: s.pastTrack }, properties: { role: 'past', name: s.name, id: s.id } });
+      if (Number.isFinite(s.lng) && Number.isFinite(s.lat)) storms.push({ type: 'Feature', geometry: { type: 'Point', coordinates: [s.lng, s.lat] }, properties: { role: 'eye', name: s.name, id: s.id, cls: s.classification || '', kt: s.intensityKt || 0, pressure: s.pressureMb, basin: s.basin, dir: s.motionDir, spd: s.motionKt, updated: s.updatedAt, advisory: s.advisoryUrl } });
+    }
+    setGeo('cyclones', storms);
+
+    setGeo('launches', al.launches && (data as any).launch_pads
+      ? (data as any).launch_pads.map((l: any) => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [l.lng, l.lat] },
+          properties: { name: l.name, pad: l.pad, location: l.location, provider: l.provider, rocket: l.rocket, mission: l.mission, missionType: l.missionType, missionDesc: l.missionDesc, windowStart: l.windowStart, windowEnd: l.windowEnd, status: l.status, live: l.live, country: l.country },
+        }))
+      : []);
+    return () => { gnssCancelled = true; };
+  }, [mapReady, (data as any).gnss_cells, (data as any).cyclone_storms, (data as any).launch_pads, (activeLayers as any).gnss, (activeLayers as any).cyclones, (activeLayers as any).launches, setGeo]);
+
+  // Wildfire perimeters — burn-boundary polygons straight through.
+  useEffect(() => {
+    if (!mapReady) return;
+    const al = activeLayers as any;
+    setGeo('fire-perimeters', al.perimeters && (data as any).fire_perimeters
+      ? (data as any).fire_perimeters.map((f: any) => ({ type: 'Feature', geometry: f.geometry, properties: f }))
+      : []);
+  }, [mapReady, (data as any).fire_perimeters, (activeLayers as any).perimeters, setGeo]);
+
+  // Broadcast radio — station pins straight through; tags go in as an array
+  // for the card's hint line.
+  useEffect(() => {
+    if (!mapReady) return;
+    const al = activeLayers as any;
+    setGeo('radio', al.radio && (data as any).radio_stations
+      ? (data as any).radio_stations.map((s: any) => ({
+          type: 'Feature',
+          geometry: { type: 'Point', coordinates: [s.lng, s.lat] },
+          properties: { name: s.name, url: s.url, homepage: s.homepage, cat: s.cat, tags: s.tags, country: s.country, countryCode: s.countryCode, codec: s.codec, bitrate: s.bitrate, clicks: s.clicks },
+        }))
+      : []);
+  }, [mapReady, (data as any).radio_stations, (activeLayers as any).radio, setGeo]);
+
+  // FAA special-use airspace — zone polygons straight through.
+  useEffect(() => {
+    if (!mapReady) return;
+    const al = activeLayers as any;
+    setGeo('drone-airspace', al.airspace && (data as any).airspace_zones
+      ? (data as any).airspace_zones.map((z: any) => ({ type: 'Feature', geometry: z.geometry, properties: z }))
+      : []);
+  }, [mapReady, (data as any).airspace_zones, (activeLayers as any).airspace, setGeo]);
+
+  // GhostMaps — flatten GeometryCollections; KML already parsed server-side.
+  useEffect(() => {
+    if (!mapReady) return;
+    const al = activeLayers as any;
+    const flat: any[] = [];
+    if (al.ghostmaps) {
+      for (const f of (data as any).ghostmaps ?? []) {
+        if (f?.geometry?.type === 'GeometryCollection') {
+          for (const g of f.geometry.geometries ?? []) flat.push({ ...f, geometry: g });
+        } else if (f?.geometry) flat.push(f);
+      }
+    }
+    setGeo('ghost-maps', flat);
+  }, [mapReady, (data as any).ghostmaps, (activeLayers as any).ghostmaps, setGeo]);
+
+  // PetaBencana — Indonesian crowdsourced disaster reports, straight through.
+  useEffect(() => {
+    if (!mapReady) return;
+    const al = activeLayers as any;
+    setGeo('petabencana', al.petabencana && (data as any).pb_reports
+      ? (data as any).pb_reports.map((r: any) => ({
+        type: 'Feature' as const,
+        geometry: { type: 'Point' as const, coordinates: [r.lng, r.lat] },
+        properties: r,
+      })) : []);
+  }, [mapReady, (data as any).pb_reports, (activeLayers as any).petabencana, setGeo]);
+
   useEffect(() => {
     if (!mapReady) return;
     // Live ship counts mean something only while AIS positions are arriving.
@@ -2872,6 +3721,27 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['fires-heat'], activeLayers.fires);
     setVis(['weather-glow','weather-dots','weather-label'], activeLayers.weather);
     setVis(['infra-glow','infra-dots','infra-label'], activeLayers.infrastructure);
+    setVis(['osm-dams-dots','osm-dams-label'], (activeLayers as any).dams);
+    setVis(['osm-dc-dots','osm-dc-label'], (activeLayers as any).datacenters);
+    setVis(['osm-mil-dots','osm-mil-label'], (activeLayers as any).military_bases);
+    setVis(['osm-air-dots','osm-air-label'], (activeLayers as any).airports);
+    setVis(['osm-city-dots','osm-city-label'], (activeLayers as any).cities);
+    setVis(['osm-places-dots','osm-places-label'], (activeLayers as any).places);
+    setVis(['disputed-areas-fill','disputed-areas-line','disputed-areas-label'], (activeLayers as any).disputed);
+    setVis(['borders-countries-fill','borders-countries-line'], (activeLayers as any).countries);
+    setVis(['borders-provinces-fill','borders-provinces-line'], (activeLayers as any).provinces);
+    setVis(['gnss-cells-fill','gnss-cells-line'], (activeLayers as any).gnss);
+    setVis(['cyclones-cone','cyclones-cone-line','cyclones-past','cyclones-track','cyclones-dots','cyclones-label'], (activeLayers as any).cyclones);
+    setVis(['launches-dots','launches-label'], (activeLayers as any).launches);
+    setVis(['alpr-us-dots','alpr-ca-dots'], (activeLayers as any).alpr);
+    setVis(['perimeters-fill','perimeters-line','perimeters-label'], (activeLayers as any).perimeters);
+    setVis(['radio-dots','radio-label'], (activeLayers as any).radio);
+    setVis(['gibs-imagery-tiles'], (activeLayers as any).satimagery);
+    setVis(['airspace-fill','airspace-line','airspace-label'], (activeLayers as any).airspace);
+    setVis(['traffic-live-lines'], (activeLayers as any).trafficlive);
+    setVis(['ghostmaps-fill','ghostmaps-line','ghostmaps-points','ghostmaps-label'], (activeLayers as any).ghostmaps);
+    setVis(['petabencana-dots','petabencana-label'], (activeLayers as any).petabencana);
+    setVis(['panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs'], (activeLayers as any).streetlevel);
     setVis(['maritime-glow','maritime-dots','maritime-label'], activeLayers.maritime);
     setVis(['choke-glow','choke-dots','choke-label'], activeLayers.maritime);
     setVis(['ship-dots','ship-label'], activeLayers.maritime);
@@ -3869,6 +4739,22 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     };
   }, [mapReady, activeLayers.transit]);
 
+  // ── SIMULATED TRAFFIC ── see lib/traffic-layer: cars driven along the real
+  // road geometry already inside the basemap's vector tiles.
+  const onTrafficStatusRef = useRef(onTrafficStatus);
+  useEffect(() => { onTrafficStatusRef.current = onTrafficStatus; }, [onTrafficStatus]);
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!mapReady || !map || !activeLayers.traffic) return;
+    const detach = attachTraffic(map, {
+      onStatus: status => onTrafficStatusRef.current?.(status),
+    });
+    return () => {
+      detach();
+      onTrafficStatusRef.current?.(null);
+    };
+  }, [mapReady, activeLayers.traffic]);
+
   // ── MAP CENTER REPORTING ──
   useEffect(() => {
     if (!mapReady || !mapRef.current) return;
@@ -3959,6 +4845,13 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         />
       )}
       {mapReady && <MapControls mapRef={mapRef} onInteract={onFollowInterrupt} />}
+      {radioNow && (
+        <div className="absolute bottom-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/80 border border-[#9575CD]/40 backdrop-blur-sm pointer-events-auto">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#FF3355] animate-pulse" />
+          <span className="text-[11px] font-mono tracking-wide text-[#D1C4E9] max-w-56 truncate">{radioNow.name}{radioNow.country ? ` · ${radioNow.country}` : ''}</span>
+          <button onClick={stopRadio} className="text-[10px] font-mono text-white/60 hover:text-white ml-1" aria-label="Stop radio">■ STOP</button>
+        </div>
+      )}
       {mapReady && (activeLayers.wind || activeLayers.rain) && (
         <div className={DOCK}>
           {activeLayers.wind && <WindBar mapRef={mapRef} controls={!!activeLayers.wind_controls} particles={!!activeLayers.wind_particles} onOff={() => onLayerOff?.('wind')} />}

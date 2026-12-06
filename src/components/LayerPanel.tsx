@@ -74,6 +74,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'private', label: 'Private', dataKey: 'private_flights' },
       { key: 'jets', label: 'Private Jets', dataKey: 'private_jets' },
       { key: 'military', label: 'Military', dataKey: 'military_flights' },
+      { key: 'airports', label: 'Airports', description: 'OurAirports · ~6k fields', dataKey: 'airport_sites' },
     ],
   },
   {
@@ -91,6 +92,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
     icon: Bus,
     layers: [
       { key: 'transit', label: 'Live Buses & Transit', description: 'Operator GPS feeds · every 20 s', dataKey: '' },
+      { key: 'traffic', label: 'Traffic (Simulated)', description: 'Cars on real roads · simulated, not live', dataKey: '' },
     ],
   },
   {
@@ -104,6 +106,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'sat_navigation', label: 'GPS / Navigation', dataKey: 'satellites', catKey: 'navigation' },
       { key: 'sat_earth', label: 'Earth Observation', dataKey: 'satellites', catKey: 'earth_obs' },
       { key: 'sat_science', label: 'Stations / Telescopes', dataKey: 'satellites', catKey: 'science' },
+      { key: 'launches', label: 'Launch Schedule', description: 'Upcoming rockets · Launch Library 2', dataKey: 'launch_pads' },
     ],
   },
   {
@@ -113,7 +116,10 @@ const LAYER_GROUPS: LayerGroupDef[] = [
     layers: [
       { key: 'cctv', label: 'CCTV Cameras', dataKey: 'cameras' },
       { key: 'cctv_previews', label: 'Live Previews', dataKey: '', parent: 'cctv' },
+      { key: 'alpr', label: 'ALPR Cameras', description: 'DeFlock · plate readers · US + Canada', dataKey: '' },
+      { key: 'streetlevel', label: 'Street Level', description: 'Mapillary + Panoramax · street photos', dataKey: '' },
       { key: 'live_news', label: 'Live News Feeds', dataKey: 'live_feeds' },
+      { key: 'radio', label: 'Radio Stations', description: 'radio-browser · click a pin to listen', dataKey: 'radio_stations' },
     ],
   },
   {
@@ -123,7 +129,13 @@ const LAYER_GROUPS: LayerGroupDef[] = [
     layers: [
       { key: 'earthquakes', label: 'Earthquakes', dataKey: 'earthquakes' },
       { key: 'fires', label: 'Active Fires', dataKey: 'fires' },
+      { key: 'perimeters', label: 'Fire Perimeters', description: 'NIFC WFIGS · burn boundaries · US', dataKey: 'fire_perimeters' },
+      { key: 'cyclones', label: 'Cyclones', description: 'NOAA NHC · live storms + forecast cone', dataKey: 'cyclone_storms' },
       { key: 'weather', label: 'Severe Weather', dataKey: 'weather_events' },
+      { key: 'satimagery', label: 'Recent Imagery', description: 'NASA GIBS · VIIRS NOAA-20 · daily true color', dataKey: '' },
+      { key: 'airspace', label: 'Drone Airspace', description: 'FAA · prohibited + restricted zones · US', dataKey: 'airspace_zones' },
+      { key: 'petabencana', label: 'PetaBencana', description: 'CogniCity/BNPB · crowdsourced disasters · Indonesia', dataKey: 'pb_reports' },
+      { key: 'trafficlive', label: 'Traffic (Live)', description: 'TomTom flow · real congestion · z8+', dataKey: '' },
     ],
   },
   {
@@ -132,6 +144,12 @@ const LAYER_GROUPS: LayerGroupDef[] = [
     icon: AlertTriangle,
     layers: [
       { key: 'infrastructure', label: 'Nuclear Facilities', dataKey: 'infrastructure' },
+      { key: 'dams', label: 'Dams (OSM)', dataKey: 'dams_sites' },
+      { key: 'datacenters', label: 'Data Centres (OSM)', dataKey: 'datacenter_sites' },
+      { key: 'military_bases', label: 'Military Sites (OSM)', dataKey: 'military_bases' },
+      { key: 'disputed', label: 'Disputed Areas', description: 'Natural Earth · 11 contested zones', dataKey: 'disputed_areas' },
+      { key: 'gnss', label: 'GPS Jamming', description: 'GNSS interference · gpsjam.org daily hex map', dataKey: 'gnss_cells' },
+      { key: 'ghostmaps', label: 'Ghost Maps', description: 'S2 Underground · curated KML intel products', dataKey: 'ghostmaps' },
       { key: 'global_incidents', label: 'Global Incidents', dataKey: 'gdelt' },
       { key: 'alert_pins', label: 'Live Alert Pins', dataKey: 'alert_pins' },
       { key: 'gdelt_events', label: 'GDELT Events', dataKey: 'gdelt_events' },
@@ -163,6 +181,10 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'day_night', label: 'Day / Night Cycle', dataKey: '' },
       { key: 'terrain_3d', label: '3D Buildings', description: 'City detail · zoom 14.5+', dataKey: '' },
       { key: 'terrain_elevation', label: '3D Terrain', description: 'Mountains · zoom 10+', dataKey: '' },
+      { key: 'cities', label: 'Cities', description: 'Wikidata · 32k places ≥15k pop', dataKey: 'city_sites' },
+      { key: 'places', label: 'Places (NE)', description: 'Natural Earth · 7k ranked places', dataKey: 'place_sites' },
+      { key: 'countries', label: 'Country Borders', description: 'Natural Earth · admin-0', dataKey: 'country_borders' },
+      { key: 'provinces', label: 'Province Borders', description: 'Natural Earth · admin-1 · zoom 3+', dataKey: 'province_borders' },
     ],
   },
 ];

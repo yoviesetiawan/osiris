@@ -13,10 +13,17 @@ export async function GET() {
     let fires: any[] = [];
     let source = '';
 
-    // Source 1: NASA FIRMS Open Data (Global 24h CSV) - no API key needed
+    // Source 1: NASA FIRMS Open Data (Global 24h CSV) - no API key needed.
+    // The keyed area API is slower for a world query, so it is a resilience
+    // fallback rather than the primary source.
+    const firmsKey = process.env.FIRMS_API_KEY?.trim();
     const firmsSources = [
       'https://firms.modaps.eosdis.nasa.gov/data/active_fire/suomi-npp-viirs-c2/csv/SUOMI_VIIRS_C2_Global_24h.csv',
-      'https://firms.modaps.eosdis.nasa.gov/data/active_fire/modis-c6.1/csv/MODIS_C6_1_Global_24h.csv'
+      'https://firms.modaps.eosdis.nasa.gov/data/active_fire/modis-c6.1/csv/MODIS_C6_1_Global_24h.csv',
+      ...(firmsKey ? [
+        `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${firmsKey}/VIIRS_SNPP_NRT/world/1`,
+        `https://firms.modaps.eosdis.nasa.gov/api/area/csv/${firmsKey}/MODIS_NRT/world/1`,
+      ] : []),
     ];
 
     for (const url of firmsSources) {
@@ -31,7 +38,10 @@ export async function GET() {
             const parsed = parseCSV(text);
             if (parsed.length > 0) {
               fires = parsed;
-              source = url.includes('SUOMI') ? 'NASA-FIRMS (VIIRS)' : 'NASA-FIRMS (MODIS)';
+              const keyed = url.includes('/api/area/csv/');
+              source = url.includes('SUOMI') || url.includes('VIIRS_SNPP_NRT')
+                ? `NASA-FIRMS${keyed ? ' API' : ''} (VIIRS)`
+                : `NASA-FIRMS${keyed ? ' API' : ''} (MODIS)`;
               break;
             }
           }

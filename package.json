@@ -5,19 +5,27 @@
   "scripts": {
     "predev": "node tools/prepare-map-worker.mjs",
     "dev": "next dev",
+    "intel": "bun run --cwd intel start",
+    "dev:all": "bun run --parallel intel dev",
     "prebuild": "node tools/prepare-map-worker.mjs",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:live": "RUN_LIVE_TESTS=1 vitest run"
+    "test:live": "RUN_LIVE_TESTS=1 vitest run",
+    "db:indonesia": "bun tools/migrate-indonesia-db.ts",
+    "db:indonesia:fresh": "bun tools/migrate-indonesia-db.ts --fresh"
   },
   "dependencies": {
     "@google/generative-ai": "^0.24.1",
+    "@tmcw/togeojson": "^7.1.4",
     "@vercel/analytics": "^2.0.1",
+    "@xmldom/xmldom": "^0.9.12",
+    "fflate": "^0.8.3",
     "framer-motion": "^12.38.0",
     "google-libphonenumber": "^3.2.44",
+    "h3-js": "^4.5.0",
     "hls.js": "^1.6.16",
     "lightweight-charts": "^5.2.0",
     "lucide-react": "^1.14.0",
@@ -46,6 +54,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
     "tailwindcss": "^4",
+    "tsx": "^4.23.15",
     "typescript": "^5",
     "vitest": "^5.0.5"
   }

@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { cachedSource, clearSourceCache } from './sourceCache';
+import { cachedSource, clearSourceCache, dropSource } from './sourceCache';
 
 type Cam = { id: string };
 const cam = (id: string): Cam => ({ id });
@@ -75,5 +75,16 @@ describe('cachedSource', () => {
     const b = cachedSource<Cam>('t7b', async () => [cam('b')]);
     expect(await a()).toEqual([cam('a')]);
     expect(await b()).toEqual([cam('b')]);
+  });
+  it('dropSource evicts one key so the next call refetches live', async () => {
+    let calls = 0;
+    const load = cachedSource<Cam>('t8', async () => { calls++; return [cam(`v${calls}`)]; });
+
+    await load();
+    expect(dropSource('cctv:t8-miss')).toBe(false);
+    expect(await load()).toEqual([cam('v1')]);
+    expect(dropSource('t8')).toBe(true);
+    expect(await load()).toEqual([cam('v2')]);
+    expect(calls).toBe(2);
   });
 });

@@ -126,6 +126,15 @@ export function seedSource<T>(key: string, data: T[], ttlMs: number = DEFAULT_TT
   evictIfNeeded();
 }
 
+/**
+ * Drop one cached source so the next caller pays for a live fetch.
+ * Deploy-time invalidation uses this when a region's camera list changed
+ * upstream and the 30-minute TTL should not hide the update.
+ */
+export function dropSource(key: string): boolean {
+  return store.delete(key);
+}
+
 /** Test seam — drops all cached indexes. */
 export function clearSourceCache(): void {
   store.clear();
