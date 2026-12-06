@@ -135,6 +135,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'satimagery', label: 'Recent Imagery', description: 'NASA GIBS · VIIRS NOAA-20 · daily true color', dataKey: '' },
       { key: 'airspace', label: 'Drone Airspace', description: 'FAA · prohibited + restricted zones · US', dataKey: 'airspace_zones' },
       { key: 'petabencana', label: 'PetaBencana', description: 'CogniCity/BNPB · crowdsourced disasters · Indonesia', dataKey: 'pb_reports' },
+      { key: 'airquality', label: 'Air Quality', description: 'US AQI · CAMS grid + OpenAQ monitors', dataKey: 'aq_points' },
       { key: 'trafficlive', label: 'Traffic (Live)', description: 'TomTom flow · real congestion · z8+', dataKey: '' },
     ],
   },

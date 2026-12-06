@@ -593,6 +593,8 @@ export default function Dashboard() {
     ghostmaps: false,
     /* PetaBencana crowdsourced Indonesian disaster reports (api/petabencana). */
     petabencana: false,
+    /* Air quality — CAMS model grid + OpenAQ monitors (api/air-quality). */
+    airquality: false,
     /* Panoramax street-level photo coverage — self-loading vector tiles. */
     streetlevel: false,
     global_incidents: true,
@@ -909,6 +911,22 @@ export default function Dashboard() {
     });
     setOiFocus(true);
   }, []);
+
+  // OpenAQ station fetch follows the viewport while the layer is on.
+  const aqBoundsKey = mapCenter?.bounds
+    ? [mapCenter.bounds.west, mapCenter.bounds.south, mapCenter.bounds.east, mapCenter.bounds.north].map(x => Math.round(x * 2) / 2).join(',')
+    : null;
+  useEffect(() => {
+    if (!(activeLayers as any).airquality || !aqBoundsKey || !mapCenter?.bounds) return;
+    const b = mapCenter.bounds;
+    // World-wrap views produce out-of-range or whole-globe boxes — clamp to the
+    // valid window and let the model grid carry anything wider than the cap.
+    const w = Math.max(-180, b.west), e = Math.min(180, b.east);
+    const s = Math.max(-85, b.south), n = Math.min(85, b.north);
+    if (e - w > 40 || n - s > 40 || e <= w || n <= s) return;
+    fetchEndpoint(`/api/air-quality/stations?bbox=${w},${s},${e},${n}`,
+      d => ({ aq_stations: d.stations }));
+  }, [activeLayers, aqBoundsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Global Stats Fetch
   useEffect(() => {
@@ -1419,6 +1437,9 @@ export default function Dashboard() {
     if ((activeLayers as any).petabencana) {
       fetchEndpoint('/api/petabencana', d => ({ pb_reports: d.reports }));
     }
+    if ((activeLayers as any).airquality) {
+      fetchEndpoint('/api/air-quality', d => ({ aq_points: d.points }));
+    }
 
 
   }, [activeLayers]);
@@ -1491,6 +1512,10 @@ export default function Dashboard() {
     if ((activeLayers as any).petabencana) {
       // 10 min — incident feed; matches the route cache window.
       intervals.push(setInterval(() => fetchEndpoint('/api/petabencana', d => ({ pb_reports: d.reports })), 600000));
+    }
+    if ((activeLayers as any).airquality) {
+      // 60 min — CAMS model runs hourly; stations refetch on viewport move anyway.
+      intervals.push(setInterval(() => fetchEndpoint('/api/air-quality', d => ({ aq_points: d.points })), 3600000));
     }
     if ((activeLayers as any).launches) {
       intervals.push(setInterval(() => {

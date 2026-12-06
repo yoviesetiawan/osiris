@@ -73,7 +73,7 @@ const CLICKABLE_LAYERS: ReadonlySet<string> = new Set(['conflict-icons','cctv-do
   'transit-coverage-dots','fl-commercial','fl-private','fl-jets','fl-military','sel-ac-icon',
   'osm-dams-dots','osm-dc-dots','osm-mil-dots','osm-air-dots','osm-city-dots','disputed-areas-fill',
   'borders-countries-fill','borders-provinces-fill','osm-places-dots',
-  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs']);
+  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs']);
 
 /** The aircraft layers, their icons and the palette colour each is drawn in. */
 const FLIGHT_LAYERS: Record<string, [icon: string, colour: 'flightCivil' | 'flightPrivate' | 'flightGov' | 'flightMilitary']> = {
@@ -587,7 +587,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       createDot(map, 'dot-fire', isGhost ? phantomPurple : '#E65100', 10);
       createDot(map, 'dot-cctv', cameraColor, 10);
 
-      const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked',
+      const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked','air-quality','aq-stations',
       'osm-dams', 'osm-datacenters', 'osm-military', 'osm-airports', 'osm-cities', 'disputed-areas',
       'borders-countries', 'borders-provinces', 'osm-places',
       'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana'];
@@ -1081,6 +1081,24 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         layout: { 'text-field': ['get', 'disaster_type'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
           'text-offset': [0, 1.0], 'text-optional': true },
         paint: { 'text-color': '#B0BEC5', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Air quality — CAMS model grid (US AQI band colors, faint global field).
+      const aqiColor: any = ['step', ['get','aqi'],
+        '#00E400', 50, '#E1BE00', 100, '#FF7E00', 150, '#FF0000', 200, '#8F3F97', 300, '#7E0023'];
+      map.addLayer({ id: 'aq-dots', type: 'circle', source: 'air-quality', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 2, 4, 4, 8, 7],
+        'circle-color': aqiColor, 'circle-opacity': 0.45,
+      } });
+      // Real OpenAQ monitors — brighter, stroked, value label when zoomed.
+      map.addLayer({ id: 'aq-stations-dots', type: 'circle', source: 'aq-stations', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 3, 4, 8, 8, 13, 11],
+        'circle-color': aqiColor, 'circle-opacity': 0.92,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      } });
+      map.addLayer({ id: 'aq-stations-label', type: 'symbol', source: 'aq-stations', minzoom: 6,
+        layout: { 'text-field': ['get','aqi'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.2], 'text-optional': true },
+        paint: { 'text-color': '#ECEFF1', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
 
       // Tropical cyclones — forecast cone, forecast + past track, eye marker.
       map.addLayer({ id: 'cyclones-cone', type: 'fill', source: 'cyclones', paint: {
@@ -2636,6 +2654,49 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       }));
     });
 
+    // Air quality — model cell shows the plume; a station shows the reading.
+    map.on('click', 'aq-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const aqiAccent = { Good: '#00E400', Moderate: '#E1BE00', 'Unhealthy for sensitive groups': '#FF7E00', Unhealthy: '#FF0000', 'Very unhealthy': '#8F3F97', Hazardous: '#7E0023' }[String(p.cat)] || '#90A4AE';
+      popup(c, popupCard({
+        accent: String(aqiAccent),
+        kind: 'AIR QUALITY',
+        chip: { text: `AQI ${p.aqi}` },
+        title: String(p.cat || 'Unknown'),
+        facts: [
+          { label: 'PM2.5', value: p.pm25 != null ? `${p.pm25} µg/m³` : '—' },
+          { label: 'PM10', value: p.pm10 != null ? `${p.pm10} µg/m³` : '—' },
+          { label: 'NO2', value: p.no2 != null ? `${p.no2} µg/m³` : '—' },
+          { label: 'O3', value: p.o3 != null ? `${p.o3} µg/m³` : '—' },
+        ],
+        source: 'CAMS · Open-Meteo',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 9)],
+      }));
+    });
+    map.on('click', 'aq-stations-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const aqiAccent = { Good: '#00E400', Moderate: '#E1BE00', 'Unhealthy for sensitive groups': '#FF7E00', Unhealthy: '#FF0000', 'Very unhealthy': '#8F3F97', Hazardous: '#7E0023' }[String(p.cat)] || '#90A4AE';
+      popup(c, popupCard({
+        accent: String(aqiAccent),
+        kind: 'AIR MONITOR',
+        chip: { text: `AQI ${p.aqi}` },
+        title: String(p.name || 'Monitoring station'),
+        facts: [
+          { label: 'PM2.5', value: p.pm25 != null ? `${p.pm25} µg/m³` : '—', hint: p.time ? `read ${relativeTime(p.time)}` : undefined },
+          ...(p.provider ? [{ label: 'Provider', value: String(p.provider) }] : []),
+          ...(p.country ? [{ label: 'Country', value: String(p.country) }] : []),
+        ],
+        source: 'OpenAQ',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 12)],
+      }));
+    });
+
     // Panoramax — a photo's thumbnail URL is derivable from its UUID:
     // derivates/<hex[0:8] as dirs>/<rest of uuid>/thumb.jpg on the OSM-FR host.
     const pnxFile = (id: string, kind: 'thumb' | 'sd') => {
@@ -3511,6 +3572,16 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       })) : []);
   }, [mapReady, (data as any).pb_reports, (activeLayers as any).petabencana, setGeo]);
 
+  // Air quality — model grid + OpenAQ stations, straight through.
+  useEffect(() => {
+    if (!mapReady) return;
+    const al = activeLayers as any;
+    setGeo('air-quality', al.airquality && (data as any).aq_points
+      ? (data as any).aq_points.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
+    setGeo('aq-stations', al.airquality && (data as any).aq_stations
+      ? (data as any).aq_stations.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
+  }, [mapReady, (data as any).aq_points, (data as any).aq_stations, (activeLayers as any).airquality, setGeo]);
+
   /* ── Time playback — scrub hides features newer than the cutoff ── */
   const TIME_LAYERS: Record<string, any[] | null> = {
     'eq-circles': null,
@@ -3769,6 +3840,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['traffic-live-lines'], (activeLayers as any).trafficlive);
     setVis(['ghostmaps-fill','ghostmaps-line','ghostmaps-points','ghostmaps-label'], (activeLayers as any).ghostmaps);
     setVis(['petabencana-dots','petabencana-label'], (activeLayers as any).petabencana);
+    setVis(['aq-dots','aq-stations-dots','aq-stations-label'], (activeLayers as any).airquality);
     setVis(['panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs'], (activeLayers as any).streetlevel);
     setVis(['maritime-glow','maritime-dots','maritime-label'], activeLayers.maritime);
     setVis(['choke-glow','choke-dots','choke-label'], activeLayers.maritime);

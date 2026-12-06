@@ -59,6 +59,7 @@ const LAYERS: Record<string, LayerSpec> = {
   gdelt: { group: 'Incident', zoom: 10, detail: (o) => join(o.quad_label, o.date?.slice(0, 10)) },
   ghostmaps: { group: 'Intel', zoom: 12, detail: (o) => join(o.product, o.date) },
   pb_reports: { group: 'Report', zoom: 13, names: ['disaster_type', 'title'], detail: (o) => join(o.region_code, o.created_at?.slice(0, 10)) },
+  aq_stations: { group: 'Air Monitor', zoom: 12, names: ['name'], detail: (o) => join(o.country, o.aqi != null ? `AQI ${o.aqi}` : null) },
   fire_perimeters: { group: 'Fire', zoom: 10, detail: (o) => join(o.acres && `${Math.round(o.acres).toLocaleString()} ac`, o.containment != null && `${o.containment}% contained`) },
   airspace_zones: { group: 'Airspace', zoom: 9, detail: (o) => join(o.type, o.altitude) },
   cyclone_storms: { group: 'Cyclone', zoom: 6, detail: (o) => join(o.basin, o.wind_kt && `${o.wind_kt} kt`) },
