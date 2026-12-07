@@ -67,6 +67,16 @@ const SPARSE_INTERVAL = 5 * 60 * 1000;
 let sparseSnapshot: any[] = [];
 let sparseSnapshotTime = 0;
 
+// airframes.io community ACARS network — VDL/HFDL/Inmarsat/Iridium position
+// reports reach aircraft no ADS-B feeder network can see (eastern Indonesia,
+// oceanic tracks). Its /flights endpoint is a rolling ~10-minute window of
+// newly created flights, so records accumulate here keyed by ICAO24 and
+// expire after 20 minutes without a fresh report. Keyless, 200 req/day is
+// plenty at the 90s cache cadence.
+const AIRFRAMES_BASE = 'https://api.airframes.io';
+const AF_EXPIRE_MS = 20 * 60 * 1000;
+const afMap = new Map<string, { ac: any; ts: number }>();
+
 const HELI_TYPES = new Set([
   'R22','R44','R66','B06','B06T','B204','B205','B206','B212','B222','B230',
   'B407','B412','B427','B429','B430','B505','B525',
@@ -361,7 +371,7 @@ export async function GET() {
       ? { signal: AbortSignal.timeout(30000), headers: { Authorization: `Bearer ${token}` } }
       : { signal: AbortSignal.timeout(30000) };
 
-    const [milRes, osRes] = await Promise.allSettled([
+    const [milRes, osRes, afRes] = await Promise.allSettled([
       stealthFetch(`${ADSBFI_BASE}/mil`, { signal: AbortSignal.timeout(15000) }),
       skipOpenSky
         ? Promise.reject(new Error('OpenSky in cooldown'))
@@ -370,6 +380,7 @@ export async function GET() {
         // which is what made every category_os test in classifyFlight() dead.
         // It does not change the credit cost — that is set by the area queried.
         : stealthFetch('https://opensky-network.org/api/states/all?extended=1', osInit),
+      stealthFetch(`${AIRFRAMES_BASE}/flights?limit=500`, { signal: AbortSignal.timeout(15000) }),
     ]);
 
     // Drain the military feed — parse on ok, discard the body otherwise to free the connection.
@@ -425,6 +436,38 @@ export async function GET() {
 
     ingestAc(osSnapshot, allRaw, seenHex);
     const openSkyWorked = osSnapshot.length > 0;
+
+    // ── Phase 2b: airframes.io ACARS supplement ──────────────────────────────
+    // Hex-dedup means these records only surface where the ADS-B feeds are
+    // blind — exactly the gap this supplement exists for. groundSpeedAt is the
+    // freshest position timestamp available on the record.
+    if (afRes.status === 'fulfilled' && afRes.value.ok) {
+      try {
+        const flights = await afRes.value.json();
+        const nowTs = Date.now();
+        for (const f of flights) {
+          const hex = (f?.airframe?.icao || '').toLowerCase().trim();
+          const lat = f?.latitude, lon = f?.longitude;
+          if (!hex || lat == null || lon == null) continue;
+          const posTs = f.groundSpeedAt || Date.parse(f.updatedAt || '') || nowTs;
+          if (nowTs - posTs > AF_EXPIRE_MS) continue;
+          afMap.set(hex, { ac: {
+            hex,
+            flight:  (f.flightIcao || f.flight || '').toString(),
+            lat, lon,
+            alt_baro: f.altitude,
+            gs:       f.groundSpeed,
+            track:    f.track,
+            t:        f.airframe?.icaoType || '',
+            r:        f.airframe?.tail || '',
+          }, ts: posTs });
+        }
+        for (const [hex, e] of afMap) if (nowTs - e.ts > AF_EXPIRE_MS) afMap.delete(hex);
+      } catch (e) {
+        console.warn('[OSIRIS] airframes parse error:', e);
+      }
+    }
+    ingestAc([...afMap.values()].map(e => e.ac), allRaw, seenHex);
 
     // ── Phase 3: Regional sweep — last resort only ────────────────────────────
     // Runs only when there is no OpenSky snapshot at all, never as the steady
@@ -513,6 +556,7 @@ export async function GET() {
         adsbfi_mil:      milCount,
         adsbfi_regional: openSkyWorked ? 0 : allRaw.length - milCount - sparseSnapshot.length,
         adsbfi_sparse:   sparseSnapshot.length,
+        airframes_acars: afMap.size,
         opensky:         osSnapshot.length,
         opensky_auth:    hasOpenSkyCreds(),
         opensky_age_s:   osSnapshotTime ? Math.round((Date.now() - osSnapshotTime) / 1000) : null,
