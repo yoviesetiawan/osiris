@@ -104,9 +104,16 @@ function ensureAircraftLayers(map: maplibregl.Map) {
       paint: { 'line-color': '#00e5ff', 'line-width': 1.5, 'line-opacity': 0.75 } });
   }
   if (!map.getLayer('sel-ac-route-line')) {
-    map.addLayer({ id: 'sel-ac-route-line', type: 'line', source: 'sel-ac-route', filter: ['==', ['geometry-type'], 'LineString'],
+    map.addLayer({ id: 'sel-ac-route-line', type: 'line', source: 'sel-ac-route',
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['!=', ['get', 'leg'], 'flown']],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
-      paint: { 'line-color': '#00e5ff', 'line-width': 1.5, 'line-opacity': 0.6, 'line-dasharray': [2, 2] } });
+      paint: { 'line-color': '#00e5ff', 'line-width': 1.75, 'line-opacity': 0.85, 'line-dasharray': [2, 2] } });
+  }
+  if (!map.getLayer('sel-ac-route-flown')) {
+    map.addLayer({ id: 'sel-ac-route-flown', type: 'line', source: 'sel-ac-route',
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['==', ['get', 'leg'], 'flown']],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#00e5ff', 'line-width': 1, 'line-opacity': 0.22 } });
   }
   if (!map.getLayer('sel-ac-route-end')) {
     map.addLayer({ id: 'sel-ac-route-end', type: 'symbol', source: 'sel-ac-route', filter: ['==', ['geometry-type'], 'Point'], layout: {
@@ -436,9 +443,25 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         const src = routeSrc();
         if (!src || hex !== acHexRef.current) return;
         if (d?.found && Array.isArray(d.arc) && d.arc.length > 1) {
-          const feats: GeoJSON.Feature[] = [
-            { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: d.arc } },
-          ];
+          // Split the great-circle arc where it passes the aircraft: the leg
+          // behind (origin→now) is drawn faint, the leg ahead (now→dest) bold —
+          // otherwise the full line reads as if the jet could go either way.
+          const pos: [number, number] = [sel.feed.lng, sel.feed.lat];
+          let cut = 0, best = Infinity;
+          d.arc.forEach((p: number[], i: number) => {
+            const dd = (p[0] - pos[0]) ** 2 + (p[1] - pos[1]) ** 2;
+            if (dd < best) { best = dd; cut = i; }
+          });
+          const feats: GeoJSON.Feature[] = [];
+          if (cut > 0) feats.push({
+            type: 'Feature', properties: { leg: 'flown' },
+            geometry: { type: 'LineString', coordinates: [...d.arc.slice(0, cut + 1), pos] },
+          });
+          const ahead = [pos, ...d.arc.slice(cut + 1)];
+          if (ahead.length > 1) feats.push({
+            type: 'Feature', properties: { leg: 'remaining' },
+            geometry: { type: 'LineString', coordinates: ahead },
+          });
           for (const [end, p] of [['origin', d.origin], ['destination', d.destination]] as const) {
             if (p?.lat != null && p?.lng != null) feats.push({
               type: 'Feature', properties: { label: p.iata || p.icao || end },
@@ -453,7 +476,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
           if (!gs || deg == null) { src.setData(EMPTY_FC); return; }
           const ahead = travel(sel.feed.lat, sel.feed.lng, deg, gs * 1852 * (20 / 60));
           src.setData({ type: 'FeatureCollection', features: [{
-            type: 'Feature', properties: {},
+            type: 'Feature', properties: { leg: 'remaining' },
             geometry: { type: 'LineString', coordinates: [[sel.feed.lng, sel.feed.lat], [ahead.lng, ahead.lat]] },
           }] });
         }
