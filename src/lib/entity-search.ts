@@ -69,6 +69,8 @@ const LAYERS: Record<string, LayerSpec> = {
   ukmto_incidents: { group: 'Incident', zoom: 7, names: ['place', 'type'], detail: (o) => join(o.type, o.ts && new Date(o.ts).toISOString().slice(0, 10)) },
   advisory_countries: { group: 'Advisory', zoom: 4, names: ['country'], detail: (o) => join(o.level_label, o.alerts > 0 ? `${o.alerts} alerts` : undefined) },
   sanctioned_countries: { group: 'Sanctioned', zoom: 4, names: ['country'], detail: (o) => o.count != null ? `${o.count} SDN entities` : undefined },
+  sanc_assets: { group: 'Sanctioned Asset', zoom: 6, detail: (o) => join(o.tail ?? o.mmsi != null ? `MMSI ${o.mmsi}` : undefined, o.live ? 'LIVE' : o.approx ? 'approx' : undefined) },
+  tv_channels: { group: 'TV', zoom: 6, detail: (o) => join(o.country, Array.isArray(o.categories) ? o.categories[0] : undefined) },
   fire_perimeters: { group: 'Fire', zoom: 10, detail: (o) => join(o.acres && `${Math.round(o.acres).toLocaleString()} ac`, o.containment != null && `${o.containment}% contained`) },
   airspace_zones: { group: 'Airspace', zoom: 9, detail: (o) => join(o.type, o.altitude) },
   cyclone_storms: { group: 'Cyclone', zoom: 6, detail: (o) => join(o.basin, o.wind_kt && `${o.wind_kt} kt`) },

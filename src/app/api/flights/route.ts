@@ -473,6 +473,9 @@ export async function GET() {
   try {
     const data = await fetchPromise;
     cachedData = data;
+    // Share the snapshot process-wide so sanctioned-assets can join tail
+    // numbers onto live positions without a second fetch.
+    (globalThis as { __osirisFlights?: unknown }).__osirisFlights = data;
     lastFetchTime = Date.now();
     fetchPromise = null;
     return NextResponse.json(data, {

@@ -608,6 +608,10 @@ export default function Dashboard() {
     ukmto: false,
     advisories: false,
     sanctions: false,
+    /* OFAC SDN vessels & aircraft joined onto live AIS/ADS-B (api/sanctioned-assets). */
+    sanctioned_assets: false,
+    /* Live TV channels — iptv-org catalogue at country centroids (api/tv-channels). */
+    tv: false,
     /* WorldMonitor batch 3 — weather alerts, refugees, ACLED unrest, CII, service status. */
     weatheralerts: false,
     refugees: false,
@@ -1516,6 +1520,12 @@ export default function Dashboard() {
     if ((activeLayers as any).sanctions) {
       fetchEndpoint('/api/sanctions', d => ({ sanctioned_countries: d.countries }));
     }
+    if ((activeLayers as any).sanctioned_assets) {
+      fetchEndpoint('/api/sanctioned-assets', d => ({ sanc_assets: [...(d.vessels ?? []), ...(d.aircraft ?? [])] }));
+    }
+    if ((activeLayers as any).tv) {
+      fetchEndpoint('/api/tv-channels', d => ({ tv_channels: d.channels }));
+    }
     if ((activeLayers as any).weatheralerts) {
       fetchEndpoint('/api/weather-alerts', d => ({ wx_alerts: d.alerts }));
     }
@@ -1632,6 +1642,14 @@ export default function Dashboard() {
     }
     if ((activeLayers as any).sanctions) {
       intervals.push(setInterval(() => fetchEndpoint('/api/sanctions', d => ({ sanctioned_countries: d.countries })), 24 * 3600000));
+    }
+    if ((activeLayers as any).sanctioned_assets) {
+      // 60 s — the route TTL; live positions only move as fast as the feeds.
+      intervals.push(setInterval(() => fetchEndpoint('/api/sanctioned-assets', d => ({ sanc_assets: [...(d.vessels ?? []), ...(d.aircraft ?? [])] })), 60000));
+    }
+    if ((activeLayers as any).tv) {
+      // 12 h — matches the route cache; the catalogue is a daily build.
+      intervals.push(setInterval(() => fetchEndpoint('/api/tv-channels', d => ({ tv_channels: d.channels })), 12 * 3600000));
     }
     if ((activeLayers as any).weatheralerts) {
       intervals.push(setInterval(() => fetchEndpoint('/api/weather-alerts', d => ({ wx_alerts: d.alerts })), 15 * 60000));

@@ -124,6 +124,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'webcams', label: 'Windy Webcams', description: '70k global cams · live preview · viewport', dataKey: 'windy_webcams', requires: 'windy' },
       { key: 'live_news', label: 'Live News Feeds', dataKey: 'live_feeds' },
       { key: 'radio', label: 'Radio Stations', description: 'radio-browser · click a pin to listen', dataKey: 'radio_stations' },
+      { key: 'tv', label: 'Live TV Channels', description: 'iptv-org · 10k+ streams · click to watch', dataKey: 'tv_channels' },
     ],
   },
   {
@@ -140,6 +141,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'airspace', label: 'Drone Airspace', description: 'FAA · prohibited + restricted zones · US', dataKey: 'airspace_zones' },
       { key: 'petabencana', label: 'PetaBencana', description: 'CogniCity/BNPB · crowdsourced disasters · Indonesia', dataKey: 'pb_reports' },
       { key: 'airquality', label: 'Air Quality', description: 'US AQI · CAMS grid + OpenAQ monitors', dataKey: 'aq_points' },
+      { key: 'radiation', label: 'Radiation', description: 'Safecast · citizen Geiger readings · global', dataKey: 'radiation' },
       { key: 'disease', label: 'Disease Outbreaks', description: 'WHO DON · geocoded events', dataKey: 'don_events' },
       { key: 'displacement', label: 'Displacement', description: 'IOM DTM · refugee flows', dataKey: 'dtm_events' },
       { key: 'refugees', label: 'Refugees', description: 'UNHCR · outflow per origin country', dataKey: 'refugee_origins' },
@@ -165,6 +167,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'gdelt_events', label: 'GDELT Events', dataKey: 'gdelt_events' },
       { key: 'ucdp', label: 'Armed Conflict', description: 'UCDP · georeferenced events + casualties', dataKey: 'ucdp_events' },
       { key: 'sanctions', label: 'Sanctions Pressure', description: 'OFAC SDN · listed entities per country', dataKey: 'sanctioned_countries' },
+      { key: 'sanctioned_assets', label: 'Sanctioned Assets', description: 'OFAC SDN vessels + aircraft · live AIS/ADS-B join', dataKey: 'sanc_assets' },
       { key: 'unrest', label: 'Unrest', description: 'ACLED · protests + riots · 30d', dataKey: 'unrest_events', requires: 'acled' },
       { key: 'instability', label: 'Instability Index', description: 'CII composite · choropleth 0-100', dataKey: 'cii_countries' },
     ],

@@ -73,7 +73,7 @@ const CLICKABLE_LAYERS: ReadonlySet<string> = new Set(['conflict-icons','cctv-do
   'transit-coverage-dots','fl-commercial','fl-private','fl-jets','fl-military','sel-ac-icon',
   'osm-dams-dots','osm-dc-dots','osm-mil-dots','osm-air-dots','osm-city-dots','disputed-areas-fill',
   'borders-countries-fill','borders-provinces-fill','osm-places-dots',
-  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label','webcams-dots','webcams-label','ukmto-dots','ukmto-label','advisory-dots','advisory-label','sanctions-dots','sanctions-label','wxalert-dots','wxalert-label','refugee-dots','refugee-label','unrest-dots','unrest-label','instability-fill','instability-label','svc-dots','svc-label']);
+  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label','webcams-dots','webcams-label','ukmto-dots','ukmto-label','advisory-dots','advisory-label','sanctions-dots','sanctions-label','wxalert-dots','wxalert-label','refugee-dots','refugee-label','unrest-dots','unrest-label','instability-fill','instability-label','svc-dots','svc-label','sanc-asset-dots','sanc-asset-label','tvchan-dots','tvchan-label']);
 
 /** The aircraft layers, their icons and the palette colour each is drawn in. */
 const FLIGHT_LAYERS: Record<string, [icon: string, colour: 'flightCivil' | 'flightPrivate' | 'flightGov' | 'flightMilitary']> = {
@@ -590,7 +590,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked','air-quality','aq-stations',
       'osm-dams', 'osm-datacenters', 'osm-military', 'osm-airports', 'osm-cities', 'disputed-areas',
       'borders-countries', 'borders-provinces', 'osm-places',
-      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams', 'ukmto', 'advisories', 'sanctions', 'weather-alerts', 'refugees', 'unrest', 'instability', 'svc-status'];
+      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams', 'ukmto', 'advisories', 'sanctions', 'weather-alerts', 'refugees', 'unrest', 'instability', 'svc-status', 'sanctioned-assets', 'tv-channels'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
 
       // DeFlock ALPR cameras — hourly MVT extracts, served with open CORS so
@@ -1207,6 +1207,31 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         layout: { 'text-field': ['concat', ['get','country'], ' · ', ['get','count']], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
           'text-offset': [0, 1.4], 'text-optional': true },
         paint: { 'text-color': '#D1C4E9', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Sanctioned vessels & aircraft — OFAC SDN assets joined onto live
+      // AIS/ADS-B positions; red = live fix, hollow amber = flag-country
+      // centroid approximation.
+      map.addLayer({ id: 'sanc-asset-dots', type: 'circle', source: 'sanctioned-assets', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 3.5, 5, 6, 10, 9],
+        'circle-color': ['case', ['get','live'], '#FF3D3D', '#FF9100'],
+        'circle-opacity': ['case', ['get','live'], 0.95, 0.55],
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.4,
+      }});
+      map.addLayer({ id: 'sanc-asset-label', type: 'symbol', source: 'sanctioned-assets', minzoom: 4,
+        layout: { 'text-field': ['get','name'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#FFAB91', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Live TV channels — iptv-org catalogue pinned at country centroids.
+      map.addLayer({ id: 'tvchan-dots', type: 'circle', source: 'tv-channels', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 3, 5, 5, 10, 8],
+        'circle-color': '#64B5F6', 'circle-opacity': 0.8,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.2,
+      }});
+      map.addLayer({ id: 'tvchan-label', type: 'symbol', source: 'tv-channels', minzoom: 3,
+        layout: { 'text-field': ['get','name'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#BBDEFB', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
 
       // Weather alerts — NWS (US) + WMO SWIC (global) official warnings.
       // Colour follows the CAP severity ladder.
@@ -2286,7 +2311,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     });
 
     // ── Generic hover for clickables ──
-    ['conflict-icons','cctv-dots','eq-circles','fires-heat','gdelt-dots','weather-dots','infra-dots','maritime-dots','choke-dots','news-dots','balloon-dots','rad-dots','ship-dots','sweep-device-dots','scan-targets-dots','sdk-sea','sdk-sea-glow','sdk-sea-atmo','sdk-air','sdk-air-glow','sdk-air-atmo','sdk-intel','sdk-intel-glow','sdk-intel-atmo','malware-dots','cyber-heads','gdelt-events-dots','cf-outage-dots','cf-attack-dots','alert-pin-dots'].forEach(layer => {
+    ['conflict-icons','cctv-dots','eq-circles','fires-heat','gdelt-dots','weather-dots','infra-dots','maritime-dots','choke-dots','news-dots','balloon-dots','rad-dots','ship-dots','sweep-device-dots','scan-targets-dots','sdk-sea','sdk-sea-glow','sdk-sea-atmo','sdk-air','sdk-air-glow','sdk-air-atmo','sdk-intel','sdk-intel-glow','sdk-intel-atmo','malware-dots','cyber-heads','gdelt-events-dots','cf-outage-dots','cf-attack-dots','alert-pin-dots','sanc-asset-dots','tvchan-dots'].forEach(layer => {
       map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
       map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
     });
@@ -3102,6 +3127,69 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
           satelliteView(c[0], c[1], 5),
         ],
         wide: true,
+      }));
+    });
+
+    // Sanctioned vessel / aircraft → SDN asset card.
+    map.on('click', 'sanc-asset-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const isVessel = p.mmsi != null || p.imo != null;
+      const ids = [
+        p.mmsi ? `MMSI ${p.mmsi}` : null,
+        p.imo || null,
+        p.callsign ? `CS ${p.callsign}` : null,
+        p.tail ? `Tail ${p.tail}` : null,
+        p.icao24 ? `ICAO24 ${p.icao24}` : null,
+      ].filter(Boolean).join(' · ');
+      popup(c, popupCard({
+        accent: '#FF3D3D',
+        kind: `SANCTIONED ${isVessel ? 'VESSEL' : 'AIRCRAFT'} · OFAC SDN`,
+        chip: p.live
+          ? { text: 'LIVE POSITION', tone: 'red' }
+          : { text: 'APPROX · FLAG CENTROID', tone: 'orange' },
+        title: String(p.name || 'Sanctioned asset'),
+        facts: [
+          ...(ids ? [{ label: 'Identifiers', value: ids, wide: true }] : []),
+          ...(p.flag ? [{ label: 'Flag', value: String(p.flag).toUpperCase() }] : []),
+          ...(Array.isArray(p.countries) && p.countries.length ? [{ label: 'Countries', value: p.countries.join(', ').toUpperCase() }] : []),
+          { label: 'Programs', value: Array.isArray(p.programs) ? p.programs.join(' · ') : '—' },
+          ...(p.sanctions ? [{ label: 'Authority', value: String(p.sanctions), wide: true }] : []),
+        ],
+        source: 'US OFAC SDN via OpenSanctions (CC-BY 4.0)',
+        coords: c,
+        actions: [
+          { label: 'OFAC SDN search', href: 'https://sanctionssearch.ofac.treas.gov/' },
+          satelliteView(c[0], c[1], 7),
+        ],
+        wide: true,
+      }));
+    });
+
+    // TV channel → stream card.
+    map.on('click', 'tvchan-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const cats = Array.isArray(p.categories) ? p.categories.join(' · ') : null;
+      popup(c, popupCard({
+        accent: '#64B5F6',
+        kind: 'LIVE TV · IPTV-ORG',
+        chip: { text: String(p.country || '').toUpperCase() || 'TV', tone: 'blue' },
+        title: String(p.name || 'TV channel'),
+        media: p.stream_url
+          ? `<video src="${p.stream_url}" autoplay muted playsinline controls style="width:100%;border-radius:4px;display:block;background:#000" onerror="this.outerHTML='<div style=&quot;padding:8px;font-size:11px;opacity:.7&quot;>Stream unavailable</div>'"></video>`
+          : undefined,
+        facts: [
+          ...(cats ? [{ label: 'Categories', value: cats }] : []),
+        ],
+        source: 'iptv-org · public stream index',
+        coords: c,
+        actions: [
+          ...(p.website ? [{ label: 'Channel site', href: String(p.website) }] : []),
+          ...(p.stream_url ? [{ label: 'Open stream', href: String(p.stream_url) }] : []),
+        ],
       }));
     });
 
@@ -4232,6 +4320,27 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
           .map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
   }, [mapReady, (data as any).svc_providers, (activeLayers as any).svcstatus, setGeo]);
 
+  // Sanctioned vessels & aircraft — OFAC SDN assets; live joins ride the
+  // AIS/ADS-B caches, the rest sit on flag-country centroids (approx flag).
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('sanctioned-assets', al.sanctioned_assets && d.sanc_assets
+      ? d.sanc_assets
+          .filter((p: any) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+          .map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
+  }, [mapReady, (data as any).sanc_assets, (activeLayers as any).sanctioned_assets, setGeo]);
+
+  // Live TV channels — iptv-org catalogue at country centroids.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('tv-channels', al.tv && d.tv_channels
+      ? d.tv_channels
+          .filter((p: any) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+          .map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
+  }, [mapReady, (data as any).tv_channels, (activeLayers as any).tv, setGeo]);
+
   /* ── Time playback — scrub hides features newer than the cutoff ── */
   const TIME_LAYERS: Record<string, any[] | null> = {
     'eq-circles': null,
@@ -4518,6 +4627,8 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['ukmto-dots','ukmto-label'], (activeLayers as any).ukmto);
     setVis(['advisory-dots','advisory-label'], (activeLayers as any).advisories);
     setVis(['sanctions-dots','sanctions-label'], (activeLayers as any).sanctions);
+    setVis(['sanc-asset-dots','sanc-asset-label'], (activeLayers as any).sanctioned_assets);
+    setVis(['tvchan-dots','tvchan-label'], (activeLayers as any).tv);
     setVis(['wxalert-dots','wxalert-label'], (activeLayers as any).weatheralerts);
     setVis(['refugee-dots','refugee-label'], (activeLayers as any).refugees);
     setVis(['unrest-dots','unrest-label'], (activeLayers as any).unrest);

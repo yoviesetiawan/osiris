@@ -588,6 +588,10 @@ const RAW_REGION_FETCHERS: Record<string, RegionFetcher> = {
   /* Gia Lai province (merged Bình Định/Quy Nhơn) — the province's own TTGT
      camera API, same FPT platform as api.notis.vn (see gialai.ts). */
   'gialai': fetchGialaiCameras,
+  /* LTA traffic cameras — live JPEGs via the public data.gov.sg feed.
+     Keyless today; SG_DATA_API_KEY stays in .env for the api-open.* v2
+     endpoints if LTA moves the feed behind them. */
+  'singapore': fetchSingaporeCameras,
   'westasia': fetchWestAsiaCameras,
   'latam-live': fetchLatamLiveCameras,
   'africa-live': fetchAfricaLiveCameras,
@@ -1064,6 +1068,9 @@ function getRegionsForBounds(lat: number, lng: number, radius: number): string[]
   /* VOV live-TV channels + Đà Nẵng YouTube cams — the whole of Vietnam
      (Trà Vinh to Hà Nội), so any VN viewport loads them. */
   if (lat > 8.4 && lat < 23.4 && lng > 102 && lng < 110.5) regions.push('vietnam');
+  /* Singapore — the whole island plus the Johor/Riau fringe so a strait-
+     centred viewport still pulls the LTA set. */
+  if (lat > 1.0 && lat < 1.6 && lng > 103.5 && lng < 104.2) regions.push('singapore');
   if (lat > 5 && lat < 56 && lng > 25 && lng < 92) regions.push('westasia');
   // Australia explicitly: its own state feeds, and Asia's for the cameras that region carries here
   if (lat > -45 && lat < -10 && lng > 110 && lng < 155) regions.push('australia', 'asia');

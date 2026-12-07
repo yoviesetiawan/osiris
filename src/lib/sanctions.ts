@@ -39,6 +39,8 @@ export interface SanctionEntry {
   countries: string[];
   programs: string[];
   sanctions: string;
+  /** Raw identifier tokens (MMSI, IMO…, tail numbers, callsigns) as published. */
+  identifiers?: string[];
   first_seen?: string;
   last_seen?: string;
 }
@@ -138,6 +140,7 @@ async function loadList(): Promise<LoadedList> {
         countries: idx('countries'),
         programs: idx('program_ids'),
         sanctions: idx('sanctions'),
+        identifiers: idx('identifiers'),
         first_seen: idx('first_seen'),
         last_seen: idx('last_seen'),
       };
@@ -156,6 +159,9 @@ async function loadList(): Promise<LoadedList> {
           countries: (row[i.countries] || '').split(';').map((s) => s.trim()).filter(Boolean),
           programs: (row[i.programs] || '').split(';').map((s) => s.trim()).filter(Boolean),
           sanctions: row[i.sanctions] || '',
+          identifiers: i.identifiers >= 0
+            ? (row[i.identifiers] || '').split(';').map((s) => s.trim()).filter(Boolean)
+            : [],
           first_seen: i.first_seen >= 0 ? row[i.first_seen] : undefined,
           last_seen: i.last_seen >= 0 ? row[i.last_seen] : undefined,
         };
