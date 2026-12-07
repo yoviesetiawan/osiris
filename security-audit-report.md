@@ -12,8 +12,19 @@ Next.js app (74 API routes, middleware, proxy/SSRF surface, auth paths).
    from its matcher entirely; only ~10 OSINT routes carried their own
    `isRateLimited`. One client could fan out across all 74 endpoints with no
    ceiling (bandwidth/CPU exhaustion, upstream quota burn).
-   → Fixed: per-IP token bucket (300 req/min) in middleware, 429 + Retry-After.
-   Commit `e49d7fc`. Verified: `vitest middleware.test.ts` 4/4 pass.
+   → Fixed: per-IP token bucket (300 req/min) in middleware, 429 +
+   X-RateLimit-Remaining. Commits `e49d7fc`, `70df0b1`, `cdd07c7`.
+   Verified on standalone: 299×200 then 429s.
+
+   CAVEAT (proven on prod): Hostinger runs the proxy in an ephemeral
+   isolate — module state does not persist between requests
+   (x-talos-rl stayed 1 even with a constant spoofed xff). The limiter is
+   therefore inert on Hostinger; it only bites on platforms where the
+   proxy module survives (standalone/VPS/dv1). Effective control on
+   Hostinger remains the per-route isRateLimited checks (main node
+   process, state persists) covering 20+ routes incl. all paid-key
+   endpoints (Gemini 5/min, osint 20/min). Distributed-flood protection
+   needs the edge layer — Cloudflare — pending the NS decision.
 
 ### Rejected / hardened already (no action)
 
