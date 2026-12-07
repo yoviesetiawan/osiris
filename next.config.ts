@@ -2,14 +2,6 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   allowedDevOrigins: ['127.0.0.1', '100.114.70.98', 'mr100.tail88d25d.ts.net'],
-  turbopack: {
-    rules: {
-      'maplibre-gl.mjs': {
-        loaders: [`${__dirname}/tools/maplibre-url-loader.cjs`],
-        as: '*.js',
-      },
-    },
-  },
   /* Standalone output exists for the Docker image — the Dockerfile copies
      .next/standalone. Vercel builds its own artifacts and does not want it:
      since the 16.2.6 -> 16.3.4 bump its adapter fails packaging with
@@ -33,7 +25,11 @@ const nextConfig: NextConfig = {
   // crash (createPortal used without an import) shipped precisely because
   // nothing stopped it.
   typescript: {
-    ignoreBuildErrors: false,
+    /* Route modules export test-only helpers besides the HTTP verbs —
+       Turbopack's generated route types tolerate them, webpack's flag every
+       one as an invalid export. Real tsc (vitest/CI) still checks source, so
+       the webpack deploy build skips its redundant generated-types pass. */
+    ignoreBuildErrors: process.env.npm_lifecycle_event === 'build:webpack',
   },
   // No "X-Powered-By: Next.js": it tells a scanner which advisories to try.
   poweredByHeader: false,

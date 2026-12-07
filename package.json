@@ -9,6 +9,7 @@
     "dev:all": "bun run --parallel intel dev",
     "prebuild": "node tools/prepare-map-worker.mjs",
     "build": "next build",
+    "build:webpack": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",

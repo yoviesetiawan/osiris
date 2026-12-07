@@ -1,4 +1,4 @@
-import { copyFile, mkdir, readdir, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 
 // MapLibre 6's module worker imports a sibling shared module. Self-host both
 // from the installed version, rather than relying on a CDN or bundler-relative URL.
@@ -23,4 +23,26 @@ for (const entry of await readdir(vendor, { withFileTypes: true })) {
     await rm(new URL(`${entry.name}/`, vendor), { recursive: true, force: true });
     console.log(`prepare-map-worker: pruned stale maplibre ${entry.name}`);
   }
+}
+
+/* The maplibre bundle builds its worker URL with new URL(x, import.meta.url),
+   which Turbopack mistakes for a build-time asset import. This used to run as
+   a turbopack.rules loader (tools/maplibre-url-loader.cjs), but the loader
+   bridge spawns a child node process per invocation — under a constrained
+   build host that child dies before connecting and the whole build fails.
+   Patching the installed dist files here, before the build, removes the
+   loader entirely; unlink-before-write keeps bun/pnpm hardlinks intact. */
+const workerUrlPattern = /new URL\(([$\w]+),\s*import\.meta\.url\)/g;
+for (const file of ['maplibre-gl.mjs', 'maplibre-gl-dev.mjs']) {
+  const dist = new URL(`dist/${file}`, source);
+  const text = await readFile(dist, 'utf8');
+  if (text.includes('globalThis.URL(')) continue;
+  const patched = text.replace(workerUrlPattern, 'new globalThis.URL($1,import.meta.url)');
+  if (patched === text) {
+    console.warn(`prepare-map-worker: no worker-URL pattern found in ${file}`);
+    continue;
+  }
+  await rm(dist);
+  await writeFile(dist, patched);
+  console.log(`prepare-map-worker: patched ${file}`);
 }
