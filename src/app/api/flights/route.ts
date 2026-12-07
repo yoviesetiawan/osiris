@@ -69,13 +69,16 @@ let sparseSnapshotTime = 0;
 
 // airframes.io community ACARS network — VDL/HFDL/Inmarsat/Iridium position
 // reports reach aircraft no ADS-B feeder network can see (eastern Indonesia,
-// oceanic tracks). Its /flights endpoint is a rolling ~10-minute window of
-// newly created flights, so records accumulate here keyed by ICAO24 and
-// expire after 20 minutes without a fresh report. Keyless, 200 req/day is
-// plenty at the 90s cache cadence.
+// oceanic tracks). /v1/flights/live serves their whole Redis entity cache
+// (~4.7K aircraft) rather than the rolling ~10-minute /flights window, keyed
+// by AIRFRAMES_API_KEY. The free tier allows 500 req/day, so the cache is
+// refreshed on a 5-minute interval (288/day) and entries expire after 20
+// minutes of silence.
 const AIRFRAMES_BASE = 'https://api.airframes.io';
+const AF_POLL_MS = 5 * 60 * 1000;
 const AF_EXPIRE_MS = 20 * 60 * 1000;
 const afMap = new Map<string, { ac: any; ts: number }>();
+let afPolledAt = 0;
 
 const HELI_TYPES = new Set([
   'R22','R44','R66','B06','B06T','B204','B205','B206','B212','B222','B230',
@@ -371,7 +374,7 @@ export async function GET() {
       ? { signal: AbortSignal.timeout(30000), headers: { Authorization: `Bearer ${token}` } }
       : { signal: AbortSignal.timeout(30000) };
 
-    const [milRes, osRes, afRes] = await Promise.allSettled([
+    const [milRes, osRes] = await Promise.allSettled([
       stealthFetch(`${ADSBFI_BASE}/mil`, { signal: AbortSignal.timeout(15000) }),
       skipOpenSky
         ? Promise.reject(new Error('OpenSky in cooldown'))
@@ -380,7 +383,6 @@ export async function GET() {
         // which is what made every category_os test in classifyFlight() dead.
         // It does not change the credit cost — that is set by the area queried.
         : stealthFetch('https://opensky-network.org/api/states/all?extended=1', osInit),
-      stealthFetch(`${AIRFRAMES_BASE}/flights?limit=500`, { signal: AbortSignal.timeout(15000) }),
     ]);
 
     // Drain the military feed — parse on ok, discard the body otherwise to free the connection.
@@ -438,34 +440,45 @@ export async function GET() {
     const openSkyWorked = osSnapshot.length > 0;
 
     // ── Phase 2b: airframes.io ACARS supplement ──────────────────────────────
-    // Hex-dedup means these records only surface where the ADS-B feeds are
-    // blind — exactly the gap this supplement exists for. groundSpeedAt is the
-    // freshest position timestamp available on the record.
-    if (afRes.status === 'fulfilled' && afRes.value.ok) {
+    // Polled on its own interval — the free tier's 500 req/day cannot take the
+    // 90s cache cadence. Hex-dedup means these records only surface where the
+    // ADS-B feeds are blind — exactly the gap this supplement exists for.
+    if (Date.now() - afPolledAt > AF_POLL_MS) {
       try {
-        const flights = await afRes.value.json();
-        const nowTs = Date.now();
-        for (const f of flights) {
-          const hex = (f?.airframe?.icao || '').toLowerCase().trim();
-          const lat = f?.latitude, lon = f?.longitude;
-          if (!hex || lat == null || lon == null) continue;
-          const posTs = f.groundSpeedAt || Date.parse(f.updatedAt || '') || nowTs;
-          if (nowTs - posTs > AF_EXPIRE_MS) continue;
-          afMap.set(hex, { ac: {
-            hex,
-            flight:  (f.flightIcao || f.flight || '').toString(),
-            lat, lon,
-            alt_baro: f.altitude,
-            gs:       f.groundSpeed,
-            track:    f.track,
-            t:        f.airframe?.icaoType || '',
-            r:        f.airframe?.tail || '',
-          }, ts: posTs });
+        const afKey = process.env.AIRFRAMES_API_KEY;
+        const res = await stealthFetch(`${AIRFRAMES_BASE}/v1/flights/live?limit=10000`, {
+          signal: AbortSignal.timeout(20000),
+          headers: afKey ? { Authorization: `Bearer ${afKey}` } : {},
+        });
+        if (res.ok) {
+          const live: any[] = await res.json();
+          const nowTs = Date.now();
+          for (const f of live) {
+            const hex = (f?.hex || '').toLowerCase().trim();
+            const p = f?.position;
+            if (!hex || p?.lat == null || p?.lon == null) continue;
+            afMap.set(hex, { ac: {
+              hex,
+              flight:   (f.flightIcao || f.flightRaw || '').toString(),
+              lat:      p.lat,
+              lon:      p.lon,
+              alt_baro: p.alt,
+              gs:       p.speed,
+              track:    p.track,
+              t:        f.aircraftType || '',
+              r:        f.tail || '',
+            }, ts: p.timestamp || nowTs });
+          }
+          for (const [hex, e] of afMap) if (nowTs - e.ts > AF_EXPIRE_MS) afMap.delete(hex);
+        } else {
+          console.warn('[OSIRIS] airframes live returned', res.status);
+          await res.body?.cancel();
         }
-        for (const [hex, e] of afMap) if (nowTs - e.ts > AF_EXPIRE_MS) afMap.delete(hex);
       } catch (e) {
-        console.warn('[OSIRIS] airframes parse error:', e);
+        console.warn('[OSIRIS] airframes live error:', e);
       }
+      // Mark the attempt even on failure so an outage doesn't re-poll every cycle.
+      afPolledAt = Date.now();
     }
     ingestAc([...afMap.values()].map(e => e.ac), allRaw, seenHex);
 
