@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { cachedSource, clearSourceCache, dropSource } from './sourceCache';
 
 type Cam = { id: string };
 const cam = (id: string): Cam => ({ id });
 
 beforeEach(() => clearSourceCache());
+afterEach(() => vi.useRealTimers());
 
 describe('cachedSource', () => {
   it('fetches once and serves the cached list afterwards', async () => {
@@ -68,6 +69,48 @@ describe('cachedSource', () => {
   it('returns empty when the first fetch fails with nothing cached', async () => {
     const load = cachedSource<Cam>('t6', async () => { throw new Error('down'); });
     expect(await load()).toEqual([]);
+  });
+
+  // A feed geo-blocked from the server IP (permanent 403) must not retry on a
+  // flat interval forever — each consecutive failure doubles the wait.
+  it('backs off exponentially on consecutive failures', async () => {
+    vi.useFakeTimers();
+    let calls = 0;
+    const load = cachedSource<Cam>('t9', async () => { calls++; throw new Error('down'); });
+
+    await load(); // fail 1 → 60s backoff
+    await load(); // inside window — no new fetch
+    expect(calls).toBe(1);
+
+    vi.advanceTimersByTime(61_000);
+    await load(); // fail 2 → 120s backoff
+    expect(calls).toBe(2);
+    vi.advanceTimersByTime(61_000);
+    await load(); // still inside the 120s window — no fetch
+    expect(calls).toBe(2);
+    vi.advanceTimersByTime(61_000);
+    await load(); // 122s elapsed — allowed to fail again
+    expect(calls).toBe(3);
+  });
+
+  it('recovers a backed-off source once the upstream answers again', async () => {
+    vi.useFakeTimers();
+    let ok = false;
+    let calls = 0;
+    const load = cachedSource<Cam>('t10', async () => {
+      calls++;
+      if (!ok) throw new Error('down');
+      return [cam('back')];
+    });
+
+    await load(); // fail → 60s backoff
+    vi.advanceTimersByTime(61_000);
+    ok = true;
+    expect(await load()).toEqual([cam('back')]);
+    expect(calls).toBe(2);
+    // success resets the counter — normal TTL applies again
+    expect(await load()).toEqual([cam('back')]);
+    expect(calls).toBe(2);
   });
 
   it('keeps separate keys independent', async () => {

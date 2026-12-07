@@ -19,6 +19,8 @@ interface Entry<T> {
   data: T[];
   expiresAt: number;
   inflight: Promise<T[]> | null;
+  /** Consecutive fetch failures — drives exponential retry backoff. */
+  failures: number;
 }
 
 const store = new Map<string, Entry<unknown>>();
@@ -56,6 +58,9 @@ export function cachedSource<T>(
     const entry = store.get(key) as Entry<T> | undefined;
 
     if (entry && now < entry.expiresAt && entry.data.length > 0) return entry.data;
+    // Inside a failure-backoff window with nothing cached: hold off rather
+    // than re-hammering an upstream that just failed.
+    if (entry && now < entry.expiresAt && entry.failures > 0) return [];
     if (entry?.inflight) return entry.inflight;
 
     const inflight = (async () => {
@@ -63,20 +68,25 @@ export function cachedSource<T>(
         const data = await fetcher();
         // An empty result is treated as a failed refresh: keep whatever we had.
         if (data.length === 0 && entry?.data.length) {
-          store.set(key, { data: entry.data, expiresAt: now + ttlMs, inflight: null });
+          store.set(key, { data: entry.data, expiresAt: now + ttlMs, inflight: null, failures: 0 });
           return entry.data;
         }
-        store.set(key, { data, expiresAt: now + ttlMs, inflight: null });
+        store.set(key, { data, expiresAt: now + ttlMs, inflight: null, failures: 0 });
         return data;
       } catch (e) {
+        /* A feed that keeps failing (geo-blocked 403s from a datacenter IP,
+           dead upstream) should not retry on a flat 60s forever — exponential
+           backoff 1m→2m→4m…capped at 30m cuts the futile fan-out to ~1 try
+           per half hour while still recovering once the block lifts. */
+        const failures = (entry?.failures ?? 0) + 1;
+        const retryMs = Math.min(60_000 * 2 ** (failures - 1), 30 * 60_000);
         if (entry?.data.length) {
           console.warn(`[OSIRIS] ${key} refresh failed — serving ${entry.data.length} cached cameras`);
-          // Retry sooner than a full TTL, but don't hammer the failing upstream.
-          store.set(key, { data: entry.data, expiresAt: now + 60_000, inflight: null });
+          store.set(key, { data: entry.data, expiresAt: now + retryMs, inflight: null, failures });
           return entry.data;
         }
-        console.warn(`[OSIRIS] ${key} fetch failed with no cache to fall back on:`, e);
-        store.set(key, { data: [], expiresAt: now + 60_000, inflight: null });
+        console.warn(`[OSIRIS] ${key} fetch failed with no cache to fall back on (retry in ${Math.round(retryMs / 60000)}m):`, e);
+        store.set(key, { data: [], expiresAt: now + retryMs, inflight: null, failures });
         return [];
       }
     })();
@@ -85,6 +95,7 @@ export function cachedSource<T>(
       data: entry?.data ?? [],
       expiresAt: entry?.expiresAt ?? 0,
       inflight,
+      failures: entry?.failures ?? 0,
     } as Entry<unknown>);
     evictIfNeeded();
 
@@ -122,7 +133,7 @@ export function seedSource<T>(key: string, data: T[], ttlMs: number = DEFAULT_TT
   if (!data.length) return;
   const entry = store.get(key);
   if (entry?.inflight) return; // a live fetch already supersedes the snapshot
-  store.set(key, { data, expiresAt: Date.now() + ttlMs, inflight: null } as Entry<unknown>);
+  store.set(key, { data, expiresAt: Date.now() + ttlMs, inflight: null, failures: 0 } as Entry<unknown>);
   evictIfNeeded();
 }
 
