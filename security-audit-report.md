@@ -60,3 +60,15 @@ Next.js app (74 API routes, middleware, proxy/SSRF surface, auth paths).
   fail-closed behavior, not a vulnerability.
 - `.github/workflows/security.yml` adds anthropics/claude-code-security-review
   on PRs; requires `CLAUDE_API_KEY` repo secret to activate.
+
+## Deployment topology note (2026-12-07)
+
+`yoviesetiawan.com` DNS lives on Cloudflare (bella/dean NS). All web
+subdomains are **proxied A/AAAA records pointing at the Hostinger origin
+`46.202.138.146`** — intentionally NOT `CNAME → *.cdn.hstgr.net`.
+
+Reason: chaining Cloudflare → Hostinger CDN makes every visitor share a
+few CF egress IPs; hcdn rate-limits per connection IP, so the shared
+bucket exhausts and legit users get mass 429s (map chunks fail to load).
+Do not re-point a proxied record at `cdn.hstgr.net`. Either keep the
+origin-IP A record orange-clouded, or go DNS-only + hcdn — never both.
