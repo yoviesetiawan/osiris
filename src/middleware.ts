@@ -29,15 +29,22 @@ function apiLimited(ip: string): boolean {
 
 export function middleware(request: NextRequest, event: NextFetchEvent) {
   const url = request.nextUrl.pathname;
-  
-  const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '127.0.0.1';
+
+  /* Client-IP for the rate bucket. On Hostinger the rightmost xff entry is
+     their rotating edge node (38.86.221.x), which varies per request — that
+     is what made the counter sit at 1 forever. The leftmost entry is the
+     client as the first edge saw it; it is client-spoofable in theory, but
+     this limiter exists to blunt ordinary floods and scrapers, and a
+     determined xff-spoofer needs the edge layer (Cloudflare) anyway. */
+  const fwdChain = (request.headers.get('x-forwarded-for') || '').split(',').map(s => s.trim()).filter(Boolean);
+  const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-real-ip') || fwdChain[0] || '127.0.0.1';
 
   if (url.startsWith('/api')) {
     if (apiLimited(ip)) {
-      return NextResponse.json({ error: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '60', 'x-talos-rl': '0' } });
+      return NextResponse.json({ error: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '60', 'X-RateLimit-Remaining': '0' } });
     }
     const res = NextResponse.next();
-    res.headers.set('x-talos-rl', String(apiHits.get(ip)?.n ?? 1));
+    res.headers.set('X-RateLimit-Remaining', String(Math.max(0, API_LIMIT - (apiHits.get(ip)?.n ?? 1))));
     return res;
   }
   const userAgent = request.headers.get('user-agent') || 'Unknown OSIRIS Client';
