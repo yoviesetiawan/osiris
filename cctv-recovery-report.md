@@ -47,13 +47,33 @@ Licence note: endpoint is public and keyless; ASFINAG credited in-app.
 Code: `src/app/api/cctv/caltrans.ts` — mirror-first, ArcGIS fallback.
 `mapCaltransFeature` unchanged (same attribute names).
 
+### 3. WisDOT Wisconsin (426 cameras back)
+
+| Field | Value |
+|---|---|
+| Original URL | `https://511wi.gov/List/GetData/Cameras` (catalogue) + `https://cctv1.dot.wi.gov/rtplive/…` (streams) |
+| Original Status | Catalogue: 403 WAF on every path incl. `/api/v2/get/cameras`, all browser-header permutations. Streams: `cctv1` probed dead at host level (000 on root) — **false alarm**: stream paths answer 200 |
+| Archive Source | GitHub public repositories (two independent snapshots of the same catalogue) |
+| Archived URL | Positions: `github.com/01shane89-jpg/AXIOM-APSAP/data/cams/us-wi.json` · Streams: `github.com/UzunMuhalefet/Legal-IPTV/scrapers/511wi-org/511wi-org.json` |
+| Snapshot Date | Positions Feb 2024 (frozen); stream list refreshed **weekly** (last 2026-11-02) |
+| Retrieved Information | 461 camera positions (lat/lng, names, image ids) + 467 live stream URLs; 426 join cleanly by normalized name |
+| Original Publisher | Wisconsin DOT / IBI Group 511 platform |
+| Historical Status | Catalogue WAF-restricted; streams active on `cctv1` AND `cctv2.dot.wi.gov` |
+| Current Status | **RECOVERED** — runtime joins Legal-IPTV's weekly scrape onto bundled positions; 426 cameras with live HLS verified (209 cctv1 + 217 cctv2) |
+| Evidence | `cctv2.dot.wi.gov:443/rtplive/CCTV-40-0210/playlist.m3u8` → 200 `application/vnd.apple.mpegurl`; route `?region=wisconsin` returns 426 |
+| Confidence | **High** |
+
+Code: `wisconsin.ts` rewritten (Legal-IPTV scrape + name-join to
+`wisconsin-positions.ts`, bundled from AXIOM). Degrades to empty + last-good
+cache if the scrape is unreachable — never serves stale streams as live.
+
 ## Unrecoverable / partially degraded — documented, no safe replacement
 
 | Source | Original URL | Status | What was tried | Verdict |
 |---|---|---|---|---|
-| New Jersey Turnpike | `wink.njta.com` | Offline; `njta.gov` 403 WAF | Wayback (2022 snapshot only), endpoint re-probe | UNRECOVERABLE — HLS hosts all dead |
-| Wisconsin DOT | `cctv1.dot.wi.gov` | Offline | Wayback (none for stream host), `511wi.gov` catalogue 403 anti-bot | UNRECOVERABLE — ~495 stream URLs dead |
-| Basque (Euskadi) | `api.euskadi.eus` | Offline globally | Wayback CDX, portal `www.bizkaimove.eus` (alive, serves `/camaras/cam*.jpg` and ID list page) | PARTIAL — images live but no public coordinate source; positions only existed in the dead API |
+| New Jersey Turnpike | `wink.njta.com` | Offline; `njta.gov` 403 WAF | Wayback (2022 snapshot only), GitHub code search (9 repos — all reference the same dead host) | UNRECOVERABLE — HLS hosts all dead |
+| Basque (Euskadi) | `api.euskadi.eus`, `opendata.euskadi.eus` | Whole `euskadi.eus` estate offline | Wayback CDX (no API snapshots), Common Crawl, GitHub code search — every project (Trafiko, Shadowbroker, ojodedios) uses the same dead API; `bizkaimove.eus` alive but publishes no coordinates | UNRECOVERABLE — images live but no public position source exists |
+| Indiana INDOT | `skysfs4.trafficwise.org` | **503 not 000** — hosts respond, backend down | Wayback CDX: snapshots May 2026 (recently alive); skysfs1-4 all 503/404 | UPSTREAM OUTAGE — temporary, resumes when INDOT restores backend; no code change needed |
 | Bali province | `transcode.baliprov.go.id` | API catalogue alive (175 channels) but **every** `index.m3u8` → 404 | Channel sample probes, player-page URL reconstruction, `shinobi.bulelengkab.go.id` dead | UPSTREAM DEGRADED — province-wide stream outage |
 | Indiana | `skysfs4.trafficwise.org` | Offline | `511in.org` GraphQL catalogue alive (713 cams listed), CT-log subdomains, third-party mirror found | PARTIAL — catalogue/positions alive, HLS host dead |
 | North Dakota | `www.dot.nd.gov` images | Offline | `travelfiles.dot.nd.gov` GeoJSON alive (190 cams), `travel.dot.nd.gov` portal up | PARTIAL — catalogue alive, image host dead |
@@ -76,6 +96,13 @@ Code: `src/app/api/cctv/caltrans.ts` — mirror-first, ArcGIS fallback.
 |---|---|---|
 | `?region=europe&refresh=1` | 26 cams | **578** (+552 ASFINAG) |
 | `?region=us-west&refresh=1` | 1,635 cams | **4,571** (+2,936 Caltrans) |
+| `?region=wisconsin&refresh=1` | 0 cams | **426** (all with live HLS) |
+
+Archive coverage summary (spec §A): Wayback CDX — only stream/portal
+snapshots, no API JSON bodies. Common Crawl CC-MAIN-2026-47 — endpoint paths
+only. Arquivo.pt — zero hits on all dead hosts. GitHub code search — yielded
+both the WisDOT recovery data and the Indiana host-family map. CT-log
+subdomain scans — no replacement CCTV subdomains.
 
 Rules honoured: no archived credentials used, no private/auth'd endpoints
 probed, only keyless public sources, historical refs kept separate from the

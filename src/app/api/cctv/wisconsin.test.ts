@@ -1,45 +1,50 @@
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import { clearSourceCache } from '@/lib/sourceCache';
 import { fetchWisconsinCameras } from './wisconsin';
-import type { Ibi511Record } from './ibi511';
+import { WI_POSITIONS } from './wisconsin-positions';
+
+vi.mock('@/lib/stealthFetch', () => ({ stealthFetch: vi.fn() }));
+import { stealthFetch } from '@/lib/stealthFetch';
 
 afterEach(() => {
-  vi.unstubAllGlobals();
-  vi.restoreAllMocks();
+  vi.mocked(stealthFetch).mockReset();
   clearSourceCache();
 });
 
-/** A row as 511wi.gov/List/GetData/Cameras publishes it. */
-const row = (id: number, wkt: string, videoUrl: string | null = `https://cctv1.dot.wi.gov/rtplive/CCTV-${id}/playlist.m3u8`): Ibi511Record => ({
-  id,
-  source: 'ATMS',
-  roadway: 'I-39/US 51',
-  direction: 'Unknown',
-  location: 'I-39/US 51 at County B',
-  county: 'Portage',
-  latLng: { geography: { wellKnownText: wkt } },
-  images: [{ imageUrl: `/map/Cctv/${id + 900}`, videoUrl, isVideoAuthRequired: false, blocked: false, disabled: false }],
+/** A scrape row as Legal-IPTV's 511wi-org.json publishes it. */
+const scrape = (name: string, stream: string | null = `https://cctv2.dot.wi.gov:443/rtplive/CCTV-40-0210/playlist.m3u8`, img = 'https://511wi.gov/map/Cctv/449--7') => ({
+  name,
+  img,
+  stream_url: stream,
 });
 
-describe('fetchWisconsinCameras', () => {
-  it("plays WisDOT's live stream with its still as the picture, and drops rows outside the state", async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
-      recordsTotal: 2,
-      data: [row(1, 'POINT (-89.518702 44.454149)'), row(2, 'POINT (0 0)')],
-    })));
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+const list = (episodes: unknown[]) => Response.json([{ name: 'Wisconsin - Traffic Cameras', episodes }]);
 
-    expect(await fetchWisconsinCameras()).toEqual([{
-      id: 'wisdot-1',
-      lat: 44.454149,
-      lng: -89.518702,
-      name: 'I-39/US 51 at County B',
-      city: 'Portage County',
+describe('fetchWisconsinCameras', () => {
+  it('joins scraped stream URLs onto recovered positions by normalized name', async () => {
+    const [name, lat, lng] = WI_POSITIONS[0];
+    vi.mocked(stealthFetch).mockResolvedValueOnce(list([
+      scrape(name),
+      scrape('not a real camera name'),
+      scrape(name, 'rtsp://not-hls'),
+    ]));
+    const cams = await fetchWisconsinCameras();
+    expect(cams).toEqual([{
+      id: 'wisdot-0',
+      lat,
+      lng,
+      name,
+      city: 'Wisconsin',
       country: 'US',
-      feed_url: 'https://511wi.gov/map/Cctv/901',
-      stream_url: 'https://cctv1.dot.wi.gov/rtplive/CCTV-1/playlist.m3u8',
+      feed_url: 'https://511wi.gov/map/Cctv/449--7',
+      stream_url: 'https://cctv2.dot.wi.gov:443/rtplive/CCTV-40-0210/playlist.m3u8',
       stream_type: 'hls',
       source: 'WisDOT',
     }]);
+  });
+
+  it('returns empty when the scrape is unreachable', async () => {
+    vi.mocked(stealthFetch).mockRejectedValueOnce(new Error('network'));
+    expect(await fetchWisconsinCameras()).toEqual([]);
   });
 });
