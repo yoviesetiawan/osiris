@@ -1,80 +1,98 @@
-const ASFINAG_WEBCAMS_URL = 'https://odo.asfinag.at/odo/rest/sec/resource/001/json/webcams?language=atDE';
+/**
+ * OSIRIS — Austria CCTV Cameras (ASFINAG via BayernInfo)
+ *
+ * The original upstream — odo.asfinag.at — went offline in 2025 and no
+ * replacement endpoint was published. ASFINAG still shares its full webcam
+ * catalogue with BayernInfo (Bavaria's official traffic portal, operated by
+ * BayernInfo GmbH for the Bavarian state), which serves it keyless at
+ * map.bayerninfo.de/cam/listOfWebcamsV3.json. Camera stills resolve through
+ * the same host under /cam/{url}, e.g. /cam/asfinag/A001_155,750_0_00003978.
+ *
+ * The document is one nested tree: top-level `groups` carry a `country`
+ * code, and each Austrian group holds per-road `groups` whose `webcams`
+ * entries carry lat/lon plus the image path fragment.
+ */
+
+import type { CctvCamera } from './types';
+import { stealthFetch } from '@/lib/stealthFetch';
+
+const BAYERNINFO_WEBCAMS_URL = 'https://map.bayerninfo.de/cam/listOfWebcamsV3.json';
+const BAYERNINFO_IMAGE_BASE = 'https://map.bayerninfo.de/cam/';
 const ASFINAG_CACHE_TTL_MS = 60 * 60 * 1000;
 
-const ASFINAG_HEADERS = {
-  'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:150.0) Gecko/20100101 Firefox/150.0',
-  'Accept': 'application/json',
-  'Accept-Language': 'en,en-US;q=0.9,de;q=0.8',
-  'Referer': 'https://www.asfinag.at/',
-  'Content-Type': 'application/json; charset=utf-8',
-  'Authorization': 'Basic bWFwX3dpZGdldDp0ZWdkaXc=',
-  'Origin': 'https://www.asfinag.at',
-};
-
-interface AsfinagWebcam {
-  wcs_id?: string;
-  wgs84_lat?: number;
-  wgs84_lon?: number;
-  position_txt?: string;
-  direction_txt?: string;
-  url_campic?: string;
+interface BayernInfoWebcam {
+  id?: number;
+  lat?: number;
+  lon?: number;
+  url?: string;
+  route?: string;
+  location?: string;
+  direction?: string;
 }
 
-export interface CctvCamera {
-  id: string;
-  lat: number;
-  lng: number;
-  name: string;
-  city: string;
-  country: string;
-  feed_url: string;
-  source: string;
+interface BayernInfoRoadGroup {
+  title_de?: string | null;
+  title_en?: string | null;
+  webcams?: BayernInfoWebcam[];
+  /** Country groups nest one level deeper: { country: 'AT', groups: [...] }. */
+  country?: string;
+  groups?: BayernInfoRoadGroup[];
+}
+
+interface BayernInfoResponse {
+  groups?: BayernInfoRoadGroup[];
 }
 
 let cachedCameras: CctvCamera[] | null = null;
 let cacheExpiresAt = 0;
 let pendingFetch: Promise<CctvCamera[]> | null = null;
 
-function toAsfinagCamera(cam: AsfinagWebcam): CctvCamera | null {
-  if (!cam.wcs_id || !cam.wgs84_lat || !cam.wgs84_lon || !cam.url_campic) {
+function toCamera(cam: BayernInfoWebcam, road: string): CctvCamera | null {
+  if (!cam.url || typeof cam.lat !== 'number' || typeof cam.lon !== 'number') {
     return null;
   }
 
-  // Skip Hungarian road authority (Utinform) cameras — feeds are unavailable
-  if (cam.wcs_id.startsWith('Utinform')) {
-    return null;
-  }
+  const place = [cam.route, cam.location].filter(Boolean).join(' ').trim();
+  const direction = cam.direction ? ` → ${cam.direction}` : '';
 
   return {
-    id: `asfinag-${cam.wcs_id}`,
-    lat: cam.wgs84_lat,
-    lng: cam.wgs84_lon,
-    name: cam.position_txt || cam.direction_txt || 'ASFINAG Webcam',
+    id: `asfinag-${cam.id ?? cam.url}`,
+    lat: cam.lat,
+    lng: cam.lon,
+    name: `${road ? `${road} ` : ''}${place || 'ASFINAG Webcam'}${direction}`.trim(),
     city: 'Austria',
     country: 'Austria',
-    feed_url: cam.url_campic,
+    feed_url: `${BAYERNINFO_IMAGE_BASE}${cam.url}`,
     source: 'ASFINAG',
   };
 }
 
-import { stealthFetch } from '@/lib/stealthFetch';
-
 async function fetchFreshAsfinagCameras(): Promise<CctvCamera[]> {
   try {
-    // 1. Fetch the manifest list for all active webcams
-    const res = await stealthFetch(ASFINAG_WEBCAMS_URL, {
-      signal: AbortSignal.timeout(12000),
-      headers: ASFINAG_HEADERS,
+    const res = await stealthFetch(BAYERNINFO_WEBCAMS_URL, {
+      signal: AbortSignal.timeout(15000),
+      headers: { 'Accept': 'application/json' },
     });
-
     if (!res.ok) return [];
 
-    const data = await res.json();
-    if (!Array.isArray(data)) return [];
+    const data: BayernInfoResponse = await res.json();
+    const cams: CctvCamera[] = [];
 
-    return data
-      .map(toAsfinagCamera)
-      .filter((cam): cam is CctvCamera => cam !== null);
+    // Groups nest: continental wrapper → country group (country: 'AT') →
+    // per-road group → webcams. Collect webcams under any AT-flagged branch.
+    const collect = (node: BayernInfoRoadGroup, inAustria: boolean): void => {
+      const austrian = inAustria || node.country === 'AT';
+      if (austrian) {
+        for (const wc of node.webcams ?? []) {
+          const cam = toCamera(wc, node.title_de ?? node.title_en ?? '');
+          if (cam) cams.push(cam);
+        }
+      }
+      for (const child of node.groups ?? []) collect(child, austrian);
+    };
+    for (const top of data.groups ?? []) collect(top, false);
+
+    return cams;
   } catch {
     return [];
   }

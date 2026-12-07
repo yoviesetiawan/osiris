@@ -71,19 +71,35 @@ describe('fetchCaltransCameras', () => {
     ...(more ? { exceededTransferLimit: true } : {}),
   }));
 
-  it('pages past the layer’s 2,000-row cap', async () => {
+  const mirror = (ids: number[]) => new Response(JSON.stringify({
+    features: ids.map(id => ({ properties: { ...streaming, OBJECTID: id } })),
+  }));
+
+  it('serves the open-data mirror when it answers', async () => {
+    vi.mocked(stealthFetch).mockResolvedValueOnce(mirror([1, 2]));
+    const cams = await fetchCaltransCameras();
+    expect(cams.map(c => c.id)).toEqual(['cal-1', 'cal-2']);
+    expect(String(vi.mocked(stealthFetch).mock.calls[0][0])).toContain('gis.data.ca.gov');
+    expect(vi.mocked(stealthFetch)).toHaveBeenCalledTimes(1);
+  });
+
+  it('pages past the layer’s 2,000-row cap when the mirror fails', async () => {
     vi.mocked(stealthFetch)
+      .mockRejectedValueOnce(new Error('mirror down'))
       .mockResolvedValueOnce(page([1, 2], true))
       .mockResolvedValueOnce(page([3], false));
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const cams = await fetchCaltransCameras();
+    warn.mockRestore();
     expect(cams.map(c => c.id)).toEqual(['cal-1', 'cal-2', 'cal-3']);
     const urls = vi.mocked(stealthFetch).mock.calls.map(c => String(c[0]));
-    expect(urls[0]).toContain('resultOffset=0');
-    expect(urls[1]).toContain('resultOffset=2000');
+    expect(urls[1]).toContain('resultOffset=0');
+    expect(urls[2]).toContain('resultOffset=2000');
   });
 
   it('keeps the pages already read when a later one fails', async () => {
     vi.mocked(stealthFetch)
+      .mockRejectedValueOnce(new Error('mirror down'))
       .mockResolvedValueOnce(page([1, 2], true))
       .mockRejectedValueOnce(new Error('timeout'));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});

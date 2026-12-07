@@ -3,19 +3,25 @@ import { stealthFetch } from '@/lib/stealthFetch';
 
 /**
  * OSIRIS — California CCTV Cameras (Caltrans)
- * Source: Caltrans' CCTV feature layer on caltrans-gis.dot.ca.gov
- * ~2,900 cameras statewide — NO API KEY NEEDED.
+ * Source: Caltrans' CCTV feature layer, ~2,900 cameras statewide — NO API KEY.
+ *
+ * The layer lives on caltrans-gis.dot.ca.gov. When that host is unreachable
+ * (the dot.ca.gov web estate has had extended outages), the identical dataset
+ * is mirrored on the California Open Data portal as item
+ * 450df5bed93c4558a7264b7ef64187e6 — data.ca.gov dataset "Closed Circuit
+ * Television" — which serves a single GeoJSON download of the same attributes.
+ * The mirror is tried first because it is one request instead of two paged
+ * ones; the ArcGIS layer remains as fallback.
  *
  * Every camera publishes a still, and about two in three also publish live
  * HLS from wzmedia.dot.ca.gov, which answers Access-Control-Allow-Origin: *.
  * Many of those streams are 720p or 1080p. Roughly a third of them are down at
  * any one time (404), which is why each camera keeps its still as well: the
  * viewer falls back to it when the stream will not open.
- *
- * The layer returns at most 2,000 rows per request, so it is paged. Reading
- * only the first page left about 900 cameras off the map.
  */
 
+/** CA Open Data portal GeoJSON mirror of the same CCTV layer. */
+const MIRROR = 'https://gis.data.ca.gov/api/download/v1/items/450df5bed93c4558a7264b7ef64187e6/geojson?layers=0';
 const LAYER = 'https://caltrans-gis.dot.ca.gov/arcgis/rest/services/CHhighway/CCTV/FeatureServer/0/query';
 const FIELDS = 'OBJECTID,latitude,longitude,locationName,nearbyPlace,county,inService,currentImageURL,streamingVideoURL';
 /** The layer's maxRecordCount. */
@@ -78,7 +84,28 @@ async function fetchPage(offset: number): Promise<{ rows: CaltransAttributes[]; 
   return { rows: features.map(f => f.attributes ?? {}), more: data?.exceededTransferLimit === true };
 }
 
+/** Single-shot GeoJSON download from the CA Open Data mirror. */
+async function fetchFromMirror(): Promise<CctvCamera[]> {
+  const res = await stealthFetch(MIRROR, { signal: AbortSignal.timeout(20000) });
+  if (!res.ok) throw new Error(`Caltrans mirror HTTP ${res.status}`);
+  const data = await res.json();
+  const features: Array<{ properties?: CaltransAttributes }> = Array.isArray(data?.features) ? data.features : [];
+  const cams: CctvCamera[] = [];
+  for (const f of features) {
+    const cam = mapCaltransFeature(f.properties ?? {});
+    if (cam) cams.push(cam);
+  }
+  return cams;
+}
+
 export async function fetchCaltransCameras(): Promise<CctvCamera[]> {
+  try {
+    const cams = await fetchFromMirror();
+    if (cams.length) return cams;
+  } catch (e) {
+    console.warn('[OSIRIS] Caltrans mirror failed — falling back to ArcGIS layer:', e instanceof Error ? e.message : e);
+  }
+
   const cams: CctvCamera[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
     let result: Awaited<ReturnType<typeof fetchPage>>;
