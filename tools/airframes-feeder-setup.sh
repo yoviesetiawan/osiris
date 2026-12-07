@@ -11,6 +11,12 @@ VDL_IDENT="${VDL_IDENT:-YS-BBBB-VDL}"
 ACARS_FREQS="131.550 130.025 130.425 130.450"
 VDL_FREQS="136.650 136.800 136.900 136.975"
 
+if [[ "$(uname -s)" == "Darwin" ]] || ! command -v apt-get >/dev/null; then
+  echo "This script targets Debian/Ubuntu (incl. Raspberry Pi OS) with apt-get." >&2
+  echo "Run it on the machine where the RTL-SDR dongles are plugged in, not a Mac." >&2
+  exit 1
+fi
+
 apt-get update
 apt-get install -y rtl-sdr librtlsdr-dev libusb-1.0-0-dev build-essential cmake git pkg-config libasound2-dev
 

@@ -89,6 +89,7 @@ function useLiveFix(icao24: string, first: LiveFix): { fix: LiveFix; missing: bo
   const [missing, setMissing] = useState(false);
   useEffect(() => {
     let gone = false;
+    let misses = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const ask = async () => {
       let wait = POLL_MS;
@@ -96,8 +97,13 @@ function useLiveFix(icao24: string, first: LiveFix): { fix: LiveFix; missing: bo
         try {
           const r = await fetch(`/api/aircraft/live?icao24=${encodeURIComponent(icao24)}`);
           if (r.status === 503) wait = BUSY_MS;
-          else if (!r.ok) { wait = NONE_MS; if (r.status === 404 && !gone) setMissing(true); }
-          else {
+          else if (!r.ok) {
+            // 404 = gone from every feed: back off (30s → 5min) instead of polling forever.
+            misses += 1;
+            wait = Math.min(NONE_MS * 2 ** Math.min(misses - 1, 4), 300_000);
+            if (r.status === 404 && !gone) setMissing(true);
+          } else {
+            misses = 0;
             const next = readLiveFix(await r.json());
             if (next && !gone) { setFix(prev => (next.at >= prev.at ? next : prev)); setMissing(false); }
           }
