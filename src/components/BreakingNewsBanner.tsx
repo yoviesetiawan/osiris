@@ -162,24 +162,48 @@ export default function BreakingNewsBanner({ data, onLocate }: Props) {
           style={{ background: `linear-gradient(180deg, ${color}, ${color}55)`, boxShadow: `0 0 12px ${color}66` }}
         />
 
-        <div className="flex items-center gap-3 pl-4 pr-2.5 pt-2.5 pb-2">
-          {/* severity chip */}
-          <span
-            className="flex items-center gap-1.5 flex-shrink-0 rounded-md px-1.5 py-[3px] text-[8.5px] font-mono font-bold tracking-[0.2em]"
-            style={{ color, background: `${color}1A`, border: `1px solid ${color}40` }}
-          >
-            <span className="relative flex h-1.5 w-1.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-60" style={{ background: color }} />
-              <span className="relative inline-flex rounded-full h-1.5 w-1.5" style={{ background: color }} />
+        <div className="pl-4 pr-2.5 pt-2 pb-2">
+          {/* top row: severity chip + actions */}
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="flex items-center gap-1.5 rounded-md px-1.5 py-[3px] text-[8.5px] font-mono font-bold tracking-[0.2em]"
+              style={{ color, background: `${color}1A`, border: `1px solid ${color}40` }}
+            >
+              <span className="relative flex h-1.5 w-1.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-60" style={{ background: color }} />
+                <span className="relative inline-flex rounded-full h-1.5 w-1.5" style={{ background: color }} />
+              </span>
+              BREAKING
             </span>
-            BREAKING
-          </span>
+            <div className="flex items-center gap-0.5 flex-shrink-0">
+              {item.url && (
+                <a
+                  href={item.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => e.stopPropagation()}
+                  className="rounded-md p-1 text-white/35 hover:text-white/90 hover:bg-white/[0.07] transition-colors"
+                  title="Open source"
+                >
+                  <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setDismissedSig(sig)}
+                className="rounded-md p-1 text-white/35 hover:text-white/90 hover:bg-white/[0.07] transition-colors"
+                title="Dismiss until new breaking items"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
 
           {/* title + meta — one click target flies the map */}
           <button
             type="button"
             onClick={() => item.lat != null && item.lng != null && onLocate(item.lat, item.lng, { zoom: 6 })}
-            className="flex-1 min-w-0 text-left group"
+            className="w-full min-w-0 text-left group mt-1"
             title={item.lat != null ? 'Fly to location' : undefined}
           >
             <div className="flex items-baseline gap-1 min-w-0">
@@ -190,30 +214,6 @@ export default function BreakingNewsBanner({ data, onLocate }: Props) {
             </div>
             <div className="text-[9px] font-mono text-white/40 truncate mt-0.5 tracking-wide">{item.sub}</div>
           </button>
-
-          {/* actions */}
-          <div className="flex items-center gap-0.5 flex-shrink-0">
-            {item.url && (
-              <a
-                href={item.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={(e) => e.stopPropagation()}
-                className="rounded-md p-1.5 text-white/35 hover:text-white/90 hover:bg-white/[0.07] transition-colors"
-                title="Open source"
-              >
-                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-              </a>
-            )}
-            <button
-              type="button"
-              onClick={() => setDismissedSig(sig)}
-              className="rounded-md p-1.5 text-white/35 hover:text-white/90 hover:bg-white/[0.07] transition-colors"
-              title="Dismiss until new breaking items"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </div>
         </div>
 
         {/* footer: pager dots + progress */}
