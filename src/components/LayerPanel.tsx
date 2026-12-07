@@ -142,6 +142,8 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'airquality', label: 'Air Quality', description: 'US AQI · CAMS grid + OpenAQ monitors', dataKey: 'aq_points' },
       { key: 'disease', label: 'Disease Outbreaks', description: 'WHO DON · geocoded events', dataKey: 'don_events' },
       { key: 'displacement', label: 'Displacement', description: 'IOM DTM · refugee flows', dataKey: 'dtm_events' },
+      { key: 'refugees', label: 'Refugees', description: 'UNHCR · outflow per origin country', dataKey: 'refugee_origins' },
+      { key: 'weatheralerts', label: 'Weather Alerts', description: 'NWS + WMO SWIC · official warnings', dataKey: 'wx_alerts' },
       { key: 'advisories', label: 'Travel Advisories', description: 'US State Dept · Level 1-4 per country', dataKey: 'advisory_countries' },
       { key: 'trafficlive', label: 'Traffic (Live)', description: 'TomTom flow · real congestion · z8+', dataKey: '' },
     ],
@@ -163,6 +165,8 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'gdelt_events', label: 'GDELT Events', dataKey: 'gdelt_events' },
       { key: 'ucdp', label: 'Armed Conflict', description: 'UCDP · georeferenced events + casualties', dataKey: 'ucdp_events' },
       { key: 'sanctions', label: 'Sanctions Pressure', description: 'OFAC SDN · listed entities per country', dataKey: 'sanctioned_countries' },
+      { key: 'unrest', label: 'Unrest', description: 'ACLED · protests + riots · 30d', dataKey: 'unrest_events', requires: 'acled' },
+      { key: 'instability', label: 'Instability Index', description: 'CII composite · choropleth 0-100', dataKey: 'cii_countries' },
     ],
   },
   {
@@ -181,6 +185,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
     layers: [
       { key: 'cf_outages', label: 'Internet Outages', dataKey: 'cf_outages', requires: 'cloudflare' },
       { key: 'cf_attacks', label: 'Attack Origins', dataKey: 'cf_attack_origins', requires: 'cloudflare' },
+      { key: 'svcstatus', label: 'Service Status', description: 'AWS/GCP/Cloudflare/GitHub/OpenAI/Vercel health', dataKey: 'svc_providers' },
     ],
   },
   {

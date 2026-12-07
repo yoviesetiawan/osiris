@@ -73,7 +73,7 @@ const CLICKABLE_LAYERS: ReadonlySet<string> = new Set(['conflict-icons','cctv-do
   'transit-coverage-dots','fl-commercial','fl-private','fl-jets','fl-military','sel-ac-icon',
   'osm-dams-dots','osm-dc-dots','osm-mil-dots','osm-air-dots','osm-city-dots','disputed-areas-fill',
   'borders-countries-fill','borders-provinces-fill','osm-places-dots',
-  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label','webcams-dots','webcams-label','ukmto-dots','ukmto-label','advisory-dots','advisory-label','sanctions-dots','sanctions-label']);
+  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label','webcams-dots','webcams-label','ukmto-dots','ukmto-label','advisory-dots','advisory-label','sanctions-dots','sanctions-label','wxalert-dots','wxalert-label','refugee-dots','refugee-label','unrest-dots','unrest-label','instability-fill','instability-label','svc-dots','svc-label']);
 
 /** The aircraft layers, their icons and the palette colour each is drawn in. */
 const FLIGHT_LAYERS: Record<string, [icon: string, colour: 'flightCivil' | 'flightPrivate' | 'flightGov' | 'flightMilitary']> = {
@@ -590,7 +590,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked','air-quality','aq-stations',
       'osm-dams', 'osm-datacenters', 'osm-military', 'osm-airports', 'osm-cities', 'disputed-areas',
       'borders-countries', 'borders-provinces', 'osm-places',
-      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams', 'ukmto', 'advisories', 'sanctions'];
+      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams', 'ukmto', 'advisories', 'sanctions', 'weather-alerts', 'refugees', 'unrest', 'instability', 'svc-status'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
 
       // DeFlock ALPR cameras — hourly MVT extracts, served with open CORS so
@@ -1207,6 +1207,69 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         layout: { 'text-field': ['concat', ['get','country'], ' · ', ['get','count']], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
           'text-offset': [0, 1.4], 'text-optional': true },
         paint: { 'text-color': '#D1C4E9', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Weather alerts — NWS (US) + WMO SWIC (global) official warnings.
+      // Colour follows the CAP severity ladder.
+      map.addLayer({ id: 'wxalert-dots', type: 'circle', source: 'weather-alerts', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 4, 5, 6, 10, 9],
+        'circle-color': ['match', ['get','severity'],
+          'Extreme', '#D50000', 'Severe', '#FF6D00', 'Moderate', '#FFC400', 'Minor', '#FFEE58', '#90A4AE'],
+        'circle-opacity': 0.9,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.2,
+      }});
+      map.addLayer({ id: 'wxalert-label', type: 'symbol', source: 'weather-alerts', minzoom: 5,
+        layout: { 'text-field': ['get','event'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#FFE082', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // UNHCR refugees — teal dots scaled by people of concern per origin.
+      map.addLayer({ id: 'refugee-dots', type: 'circle', source: 'refugees', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get','total'], 0, 4, 100000, 8, 1000000, 13, 7000000, 19],
+        'circle-color': '#4DB6AC', 'circle-opacity': 0.85,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'refugee-label', type: 'symbol', source: 'refugees', minzoom: 3,
+        layout: { 'text-field': ['concat', ['get','country'], ' · ', ['get','total_k']], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.4], 'text-optional': true },
+        paint: { 'text-color': '#B2DFDB', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // ACLED unrest — protests and riots; red edge when fatalities.
+      map.addLayer({ id: 'unrest-dots', type: 'circle', source: 'unrest', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get','fatalities'], 0, 4, 1, 6, 10, 9, 50, 13],
+        'circle-color': ['case', ['>', ['get','fatalities'], 0], '#FF1744', '#EC407A'],
+        'circle-opacity': 0.85,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.2,
+      }});
+      map.addLayer({ id: 'unrest-label', type: 'symbol', source: 'unrest', minzoom: 6,
+        layout: { 'text-field': ['get','location'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#F8BBD0', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Country Instability Index — choropleth over admin-0, scored 0-100.
+      map.addLayer({ id: 'instability-fill', type: 'fill', source: 'instability', paint: {
+        'fill-color': ['interpolate', ['linear'], ['get','score'],
+          0, '#1B5E20', 25, '#9E9D24', 45, '#F9A825', 65, '#E65100', 85, '#B71C1C'],
+        'fill-opacity': 0.32,
+      }});
+      map.addLayer({ id: 'instability-label', type: 'symbol', source: 'instability', minzoom: 2,
+        layout: { 'symbol-placement': 'point',
+          'text-field': ['concat', ['get','country'], ' · ', ['get','score']], 'text-size': 10, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-optional': true },
+        paint: { 'text-color': '#FFCCBC', 'text-halo-color': '#0B0F14', 'text-halo-width': 1.2 } });
+
+      // Cloud provider status — dots at HQ, lit by indicator.
+      map.addLayer({ id: 'svc-dots', type: 'circle', source: 'svc-status', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 5, 5, 7, 10, 9],
+        'circle-color': ['match', ['get','indicator'],
+          'critical', '#D50000', 'major', '#FF3D00', 'minor', '#FFC400',
+          'maintenance', '#40C4FF', 'none', '#69F0AE', '#78909C'],
+        'circle-opacity': 0.9,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'svc-label', type: 'symbol', source: 'svc-status', minzoom: 3,
+        layout: { 'text-field': ['get','name'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#B0BEC5', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
 
       // Tropical cyclones — forecast cone, forecast + past track, eye marker.
       map.addLayer({ id: 'cyclones-cone', type: 'fill', source: 'cyclones', paint: {
@@ -3042,6 +3105,137 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       }));
     });
 
+    // Weather alert → severity card (NWS / WMO SWIC).
+    map.on('click', 'wxalert-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#FFC400',
+        kind: `WEATHER ALERT · ${String(p.source || '').toUpperCase()}`,
+        chip: { text: String(p.severity || 'Alert').toUpperCase(), tone: p.severity === 'Extreme' || p.severity === 'Severe' ? 'red' : 'orange' },
+        title: String(p.event || 'Weather alert'),
+        facts: [
+          { label: 'Area', value: String(p.area || p.country || '—') },
+          { label: 'Headline', value: String(p.headline || '—'), wide: true },
+          ...(p.urgency ? [{ label: 'Urgency', value: String(p.urgency) }] : []),
+          ...(p.certainty ? [{ label: 'Certainty', value: String(p.certainty) }] : []),
+          ...(p.expires ? [{ label: 'Expires', value: new Date(p.expires).toLocaleString() }] : []),
+        ],
+        source: p.source === 'nws' ? 'US National Weather Service' : 'WMO Severe Weather IC',
+        coords: c,
+        actions: [
+          ...(p.url ? [{ label: 'CAP alert', href: String(p.url) }] : []),
+          satelliteView(c[0], c[1], 5),
+        ],
+        wide: true,
+      }));
+    });
+
+    // Refugee origin country → UNHCR flow card.
+    map.on('click', 'refugee-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#4DB6AC',
+        kind: 'REFUGEES · UNHCR',
+        chip: { text: `${Number(p.total || 0).toLocaleString()} PEOPLE`, tone: 'orange' },
+        title: String(p.country || 'Origin country'),
+        facts: [
+          { label: 'Refugees', value: Number(p.refugees || 0).toLocaleString() },
+          { label: 'Asylum seekers', value: Number(p.asylum_seekers || 0).toLocaleString() },
+          { label: 'IDPs', value: Number(p.idps || 0).toLocaleString() },
+          { label: 'Year', value: String(p.year || '—') },
+        ],
+        source: 'UNHCR Refugee Data Finder',
+        coords: c,
+        actions: [
+          { label: 'UNHCR data', href: 'https://www.unhcr.org/refugee-statistics/' },
+          satelliteView(c[0], c[1], 4),
+        ],
+        wide: true,
+      }));
+    });
+
+    // ACLED unrest event → disorder card.
+    map.on('click', 'unrest-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      popup(c, popupCard({
+        accent: '#EC407A',
+        kind: `UNREST · ${String(p.type || 'ACLED').toUpperCase()}`,
+        chip: Number(p.fatalities || 0) > 0
+          ? { text: `${p.fatalities} FATAL`, tone: 'red' }
+          : { text: String(p.sub_type || 'EVENT').toUpperCase(), tone: 'orange' },
+        title: String(p.location || p.sub_type || 'Unrest event'),
+        facts: [
+          { label: 'Country', value: `${p.country || '—'}${p.admin1 ? ' · ' + p.admin1 : ''}` },
+          { label: 'Date', value: String(p.date || '—') },
+          ...(p.actor ? [{ label: 'Actor', value: String(p.actor), wide: true }] : []),
+          ...(p.notes ? [{ label: 'Notes', value: String(p.notes), wide: true }] : []),
+        ],
+        source: 'ACLED',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 8)],
+        wide: true,
+      }));
+    });
+
+    // Instability choropleth → CII breakdown card.
+    map.on('click', 'instability-fill', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const comp = (k: string) => Number((p.cmp && (p.cmp as any)[k]) || 0);
+      popup(c, popupCard({
+        accent: '#E65100',
+        kind: 'INSTABILITY · CII',
+        chip: { text: `${Number(p.score || 0)}/100 ${String(p.tier || '').toUpperCase()}`, tone: Number(p.score) >= 65 ? 'red' : Number(p.score) >= 45 ? 'orange' : 'green' },
+        title: String(p.country || 'Country'),
+        facts: [
+          { label: 'Advisory', value: String(comp('advisory')) },
+          { label: 'Conflict', value: String(comp('conflict')) },
+          { label: 'UCDP deaths', value: String(comp('ucdp')) },
+          { label: 'Displacement', value: String(comp('idp')) },
+          { label: 'Refugees', value: String(comp('refugees')) },
+          { label: 'Sanctions', value: String(comp('sanctions')) },
+          { label: 'Net outage', value: String(comp('outage')) },
+        ],
+        source: 'OSIRIS composite index',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 3)],
+        wide: true,
+      }));
+    });
+
+    // Cloud provider → status card.
+    map.on('click', 'svc-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const inc = Array.isArray(p.incidents) ? p.incidents.slice(0, 4).map((i: any) => i.name).join('\n') : '';
+      const dn = Array.isArray(p.components_down) ? p.components_down.slice(0, 6).map((i: any) => i.name).join('\n') : '';
+      popup(c, popupCard({
+        accent: '#40C4FF',
+        kind: 'SERVICE STATUS',
+        chip: { text: String(p.indicator || 'unknown').toUpperCase(), tone: p.indicator === 'none' ? 'green' : p.indicator === 'minor' || p.indicator === 'maintenance' ? 'yellow' : 'red' },
+        title: String(p.name || 'Provider'),
+        facts: [
+          { label: 'Status', value: String(p.description || '—'), wide: true },
+          ...(inc ? [{ label: 'Incidents', value: inc, wide: true, code: true }] : []),
+          ...(dn ? [{ label: 'Components down', value: dn, wide: true, code: true }] : []),
+        ],
+        source: 'Public status page',
+        coords: c,
+        actions: [
+          ...(p.url ? [{ label: 'Status page', href: String(p.url) }] : []),
+        ],
+        wide: true,
+      }));
+    });
+
     map.on('click', 'panoramax-pics', e => {
       const p = e.features?.[0]?.properties;
       if (!p?.id) return;
@@ -3991,6 +4185,53 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       ? d.sanctioned_countries.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
   }, [mapReady, (data as any).sanctioned_countries, (activeLayers as any).sanctions, setGeo]);
 
+  // Weather alerts — NWS + WMO SWIC, event dots with sent-ts for playback.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('weather-alerts', al.weatheralerts && d.wx_alerts
+      ? d.wx_alerts.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, ts: p.sent ? Date.parse(p.sent) : p.onset ? Date.parse(p.onset) : undefined } })) : []);
+  }, [mapReady, (data as any).wx_alerts, (activeLayers as any).weatheralerts, setGeo]);
+
+  // UNHCR refugee origins — annual snapshot, no ts.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('refugees', al.refugees && d.refugee_origins
+      ? d.refugee_origins.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, total_k: `${Math.round((p.total || 0) / 1000)}k` } })) : []);
+  }, [mapReady, (data as any).refugee_origins, (activeLayers as any).refugees, setGeo]);
+
+  // ACLED unrest events — dated, joins playback.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('unrest', al.unrest && d.unrest_events
+      ? d.unrest_events.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, ts: p.date ? Date.parse(p.date) : undefined } })) : []);
+  }, [mapReady, (data as any).unrest_events, (activeLayers as any).unrest, setGeo]);
+
+  // CII choropleth — scores joined onto Natural Earth admin-0 geometry.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    if (!al.instability || !d.cii_countries || !d.country_borders) { setGeo('instability', []); return; }
+    const scores = new Map<string, any>(d.cii_countries.map((c: any) => [c.iso, c]));
+    const feats = (d.country_borders as any[]).filter((f: any) => scores.has(f.properties?.iso2))
+      .map((f: any) => {
+        const s = scores.get(f.properties.iso2);
+        return { ...f, properties: { ...f.properties, iso: s.iso, country: s.country, score: s.score, tier: s.tier, cmp: s.c } };
+      });
+    setGeo('instability', feats);
+  }, [mapReady, (data as any).cii_countries, (data as any).country_borders, (activeLayers as any).instability, setGeo]);
+
+  // Cloud provider status — HQ dots, snapshot (no ts).
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('svc-status', al.svcstatus && d.svc_providers
+      ? d.svc_providers.filter((p: any) => Number.isFinite(p.lat) && Number.isFinite(p.lng))
+          .map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
+  }, [mapReady, (data as any).svc_providers, (activeLayers as any).svcstatus, setGeo]);
+
   /* ── Time playback — scrub hides features newer than the cutoff ── */
   const TIME_LAYERS: Record<string, any[] | null> = {
     'eq-circles': null,
@@ -4016,6 +4257,10 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     'ukmto-label': null,
     'advisory-dots': null,
     'advisory-label': null,
+    'wxalert-dots': null,
+    'wxalert-label': null,
+    'unrest-dots': null,
+    'unrest-label': null,
     'launches-dots': null,
     'launches-label': null,
     'ship-dots': null,
@@ -4273,6 +4518,11 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['ukmto-dots','ukmto-label'], (activeLayers as any).ukmto);
     setVis(['advisory-dots','advisory-label'], (activeLayers as any).advisories);
     setVis(['sanctions-dots','sanctions-label'], (activeLayers as any).sanctions);
+    setVis(['wxalert-dots','wxalert-label'], (activeLayers as any).weatheralerts);
+    setVis(['refugee-dots','refugee-label'], (activeLayers as any).refugees);
+    setVis(['unrest-dots','unrest-label'], (activeLayers as any).unrest);
+    setVis(['instability-fill','instability-label'], (activeLayers as any).instability);
+    setVis(['svc-dots','svc-label'], (activeLayers as any).svcstatus);
     setVis(['panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs'], (activeLayers as any).streetlevel);
     setVis(['maritime-glow','maritime-dots','maritime-label'], activeLayers.maritime);
     setVis(['choke-glow','choke-dots','choke-label'], activeLayers.maritime);

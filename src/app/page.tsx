@@ -608,6 +608,12 @@ export default function Dashboard() {
     ukmto: false,
     advisories: false,
     sanctions: false,
+    /* WorldMonitor batch 3 — weather alerts, refugees, ACLED unrest, CII, service status. */
+    weatheralerts: false,
+    refugees: false,
+    unrest: false,
+    instability: false,
+    svcstatus: false,
     /* Panoramax street-level photo coverage — self-loading vector tiles. */
     streetlevel: false,
     global_incidents: true,
@@ -852,6 +858,10 @@ export default function Dashboard() {
     fetch('/api/webcams?probe=1')
       .then(r => (r.ok ? r.json() : null))
       .then(p => { if (p) setCapabilities(c => ({ ...c, windy: !!p.configured })); })
+      .catch(() => { /* leave the layer hidden */ });
+    fetch('/api/unrest?probe=1')
+      .then(r => (r.ok ? r.json() : null))
+      .then(p => { if (p) setCapabilities(c => ({ ...c, acled: !!p.configured })); })
       .catch(() => { /* leave the layer hidden */ });
 
     // Once the user interacts, a late IP-location response must not steal the
@@ -1506,6 +1516,22 @@ export default function Dashboard() {
     if ((activeLayers as any).sanctions) {
       fetchEndpoint('/api/sanctions', d => ({ sanctioned_countries: d.countries }));
     }
+    if ((activeLayers as any).weatheralerts) {
+      fetchEndpoint('/api/weather-alerts', d => ({ wx_alerts: d.alerts }));
+    }
+    if ((activeLayers as any).refugees) {
+      fetchEndpoint('/api/refugees', d => ({ refugee_origins: d.origins }));
+    }
+    if ((activeLayers as any).unrest) {
+      fetchEndpoint('/api/unrest', d => ({ unrest_events: d.events }));
+    }
+    if ((activeLayers as any).instability) {
+      loadLayerOnce('countries', '/data/countries.json', d => ({ country_borders: decodeNeBorders(d) }));
+      fetchEndpoint('/api/instability', d => ({ cii_countries: d.countries }));
+    }
+    if ((activeLayers as any).svcstatus) {
+      fetchEndpoint('/api/service-status', d => ({ svc_providers: d.providers }));
+    }
 
 
   }, [activeLayers]);
@@ -1606,6 +1632,21 @@ export default function Dashboard() {
     }
     if ((activeLayers as any).sanctions) {
       intervals.push(setInterval(() => fetchEndpoint('/api/sanctions', d => ({ sanctioned_countries: d.countries })), 24 * 3600000));
+    }
+    if ((activeLayers as any).weatheralerts) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/weather-alerts', d => ({ wx_alerts: d.alerts })), 15 * 60000));
+    }
+    if ((activeLayers as any).refugees) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/refugees', d => ({ refugee_origins: d.origins })), 24 * 3600000));
+    }
+    if ((activeLayers as any).unrest) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/unrest', d => ({ unrest_events: d.events })), 3 * 3600000));
+    }
+    if ((activeLayers as any).instability) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/instability', d => ({ cii_countries: d.countries })), 3600000));
+    }
+    if ((activeLayers as any).svcstatus) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/service-status', d => ({ svc_providers: d.providers })), 300000));
     }
     if ((activeLayers as any).launches) {
       intervals.push(setInterval(() => {
