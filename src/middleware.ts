@@ -34,9 +34,11 @@ export function middleware(request: NextRequest, event: NextFetchEvent) {
 
   if (url.startsWith('/api')) {
     if (apiLimited(ip)) {
-      return NextResponse.json({ error: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '60' } });
+      return NextResponse.json({ error: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '60', 'x-talos-rl': '0' } });
     }
-    return NextResponse.next();
+    const res = NextResponse.next();
+    res.headers.set('x-talos-rl', String(apiHits.get(ip)?.n ?? 1));
+    return res;
   }
   const userAgent = request.headers.get('user-agent') || 'Unknown OSIRIS Client';
   
