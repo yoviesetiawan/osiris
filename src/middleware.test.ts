@@ -37,6 +37,13 @@ describe('map runtime assets', () => {
   it('still counts page views', () => {
     expect(matches('/')).toBe(true);
     expect(matches('/merch')).toBe(true);
-    expect(matches('/api/cctv')).toBe(false);
+  });
+
+  /* /api now matches on purpose: the proxy's per-IP limiter is the only
+     ceiling most API routes have, so it has to see every api request. It
+     returns early before the analytics block, so no umami spam either. */
+  it('runs the rate limiter on api paths', () => {
+    expect(matches('/api/cctv')).toBe(true);
+    expect(matches('/api/health')).toBe(true);
   });
 });
