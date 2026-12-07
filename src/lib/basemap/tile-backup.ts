@@ -16,8 +16,9 @@ export const BASEMAP_PROTOCOL = 'osiris-basemap';
 /** How long our tile server has to start answering. Only the wait is limited, never the download. */
 export const PRIMARY_WAIT_MS = 5_000;
 
-/** CARTO's Dark Matter tiles, in the version the proxy's caches hold. */
-export const CARTO_BACKUP_TILES = 'https://tiles.basemaps.cartocdn.com/v/20261001-03/vectortiles/carto.streets/v2';
+/** CARTO's Dark Matter tiles. The unversioned endpoint always serves the
+   current tileset — the dated /v/<date> paths expire and die off monthly. */
+export const CARTO_BACKUP_TILES = 'https://basemaps.cartocdn.com/vectortiles/carto.streets/v2';
 
 const TILE_PATH = /^\/api\/basemap\/tiles\/[^/]+\/(\d+)\/(\d+)\/(\d+)$/;
 
