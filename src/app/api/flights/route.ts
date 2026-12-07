@@ -48,6 +48,25 @@ const REGIONS = [
   { lat:-23.0,  lon: -46.0 }, // São Paulo / Rio
 ];
 
+// OpenSky's receiver map has almost no feeders across Indonesia (and the wider
+// equatorial belt), so its global snapshot misses most regional traffic there
+// even on a healthy feed — eastern Indonesia reads as empty airspace. A short
+// paced sweep of the adsb.fi geographic endpoint on its own 5-minute interval
+// fills the gaps; the snapshot is merged into every response between sweeps.
+const SPARSE_REGIONS = [
+  { lat:  1.0,  lon:  98.0 }, // Sumatra north (Medan/Aceh)
+  { lat: -4.0,  lon: 105.0 }, // Sumatra south / Sunda Strait
+  { lat: -7.0,  lon: 110.5 }, // Java (Jakarta/Semarang/Jogja)
+  { lat: -8.5,  lon: 116.0 }, // Bali / Nusa Tenggara
+  { lat:  0.5,  lon: 114.5 }, // Kalimantan (Balikpapan/Banjarmasin)
+  { lat: -4.0,  lon: 121.0 }, // Sulawesi (Makassar/Kendari)
+  { lat: -2.5,  lon: 129.0 }, // Maluku (Ambon/Ternate)
+  { lat: -3.5,  lon: 137.5 }, // Papua (Jayapura/Timika/Merauke)
+];
+const SPARSE_INTERVAL = 5 * 60 * 1000;
+let sparseSnapshot: any[] = [];
+let sparseSnapshotTime = 0;
+
 const HELI_TYPES = new Set([
   'R22','R44','R66','B06','B06T','B204','B205','B206','B212','B222','B230',
   'B407','B412','B427','B429','B430','B505','B525',
@@ -137,7 +156,9 @@ async function fetchAdsbFiRegion(lat: number, lon: number): Promise<any[]> {
     });
     if (res.ok) {
       const data = await res.json();
-      return data.ac || [];
+      // /mil answers `ac`, the geographic endpoint answers `aircraft` — read
+      // either or the sweep silently returns nothing on a live feed.
+      return data.ac || data.aircraft || [];
     }
     await res.body?.cancel();
   } catch {}
@@ -416,7 +437,7 @@ export async function GET() {
       source = 'regional';
       console.warn('[OSIRIS] no OpenSky snapshot — falling back to adsb.fi regional sweep');
 
-      for (const r of REGIONS) {
+      for (const r of [...REGIONS, ...SPARSE_REGIONS]) {
         ingestAc(await fetchAdsbFiRegion(r.lat, r.lon), allRaw, seenHex);
         await new Promise(resolve => setTimeout(resolve, ADSBFI_GAP_MS));
       }
@@ -430,7 +451,25 @@ export async function GET() {
       }
     } else {
       source = hasOpenSkyCreds() ? 'opensky-auth' : 'opensky-anon';
+
+      // Paced sparse-coverage supplement — see SPARSE_REGIONS. Runs inside the
+      // same cadence budget as the regional sweep (≈8 requests per 5 minutes,
+      // well under the ~1 req/s soft throttle) and keeps a last-good snapshot so
+      // a throttled sweep doesn't wipe the extra aircraft.
+      if (Date.now() - sparseSnapshotTime > SPARSE_INTERVAL) {
+        const sparse: any[] = [];
+        const sparseSeen = new Set<string>();
+        for (const r of SPARSE_REGIONS) {
+          ingestAc(await fetchAdsbFiRegion(r.lat, r.lon), sparse, sparseSeen);
+          await new Promise(resolve => setTimeout(resolve, ADSBFI_GAP_MS));
+        }
+        // Mark the attempt even when it returns empty — re-sweeping every cache
+        // cycle while soft-throttled is what burns the metered budget.
+        sparseSnapshotTime = Date.now();
+        if (sparse.length > 0) sparseSnapshot = sparse;
+      }
     }
+    ingestAc(sparseSnapshot, allRaw, seenHex);
 
     // ── Classify ──────────────────────────────────────────────────────────────
     const commercial: any[] = [];
@@ -472,7 +511,8 @@ export async function GET() {
       // is visible in the payload rather than silently emptying the map.
       providers: {
         adsbfi_mil:      milCount,
-        adsbfi_regional: openSkyWorked ? 0 : allRaw.length - milCount,
+        adsbfi_regional: openSkyWorked ? 0 : allRaw.length - milCount - sparseSnapshot.length,
+        adsbfi_sparse:   sparseSnapshot.length,
         opensky:         osSnapshot.length,
         opensky_auth:    hasOpenSkyCreds(),
         opensky_age_s:   osSnapshotTime ? Math.round((Date.now() - osSnapshotTime) / 1000) : null,
