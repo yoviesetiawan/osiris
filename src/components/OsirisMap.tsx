@@ -25,6 +25,7 @@ import { MMI_COLORS, SCENE_COLOR, SCENE_LABEL, beachballDataUrl, faultType, mmiR
 import { startAlertFx, startPulseFx, startQuakeFx, type AlertDetails, type QuakeDetails } from '@/lib/map-click-fx';
 import SatelliteCard, { type SatelliteDetail } from '@/components/SatelliteCard';
 import AircraftCard, { type AircraftMapState, type AircraftSelection } from '@/components/AircraftCard';
+import { travel } from '@/lib/aircraft-live';
 import type { SatState } from '@/lib/orbit';
 import { orbitUrl, readEphemeris } from '@/lib/satellite-live';
 import CctvPreviews, { type PreviewCamera } from '@/components/CctvPreviews';
@@ -93,6 +94,26 @@ const AIRCRAFT_FLIGHT_MAX_ZOOM = 10;
  */
 function ensureAircraftLayers(map: maplibregl.Map) {
   if (!map.getSource('sel-ac-point')) map.addSource('sel-ac-point', { type: 'geojson', data: EMPTY_FC });
+  // The flown leg behind the aircraft (from its readsb trace) and the filed or
+  // projected path ahead of it — the "where it's going" line.
+  if (!map.getSource('sel-ac-track')) map.addSource('sel-ac-track', { type: 'geojson', data: EMPTY_FC });
+  if (!map.getSource('sel-ac-route')) map.addSource('sel-ac-route', { type: 'geojson', data: EMPTY_FC });
+  if (!map.getLayer('sel-ac-track-line')) {
+    map.addLayer({ id: 'sel-ac-track-line', type: 'line', source: 'sel-ac-track',
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#00e5ff', 'line-width': 1.5, 'line-opacity': 0.75 } });
+  }
+  if (!map.getLayer('sel-ac-route-line')) {
+    map.addLayer({ id: 'sel-ac-route-line', type: 'line', source: 'sel-ac-route', filter: ['==', ['geometry-type'], 'LineString'],
+      layout: { 'line-cap': 'round', 'line-join': 'round' },
+      paint: { 'line-color': '#00e5ff', 'line-width': 1.5, 'line-opacity': 0.6, 'line-dasharray': [2, 2] } });
+  }
+  if (!map.getLayer('sel-ac-route-end')) {
+    map.addLayer({ id: 'sel-ac-route-end', type: 'symbol', source: 'sel-ac-route', filter: ['==', ['geometry-type'], 'Point'], layout: {
+      'text-field': ['get', 'label'], 'text-size': 10, 'text-font': ['Noto Sans Bold'],
+      'text-offset': [0, -0.9], 'text-allow-overlap': true, 'text-ignore-placement': true,
+    }, paint: { 'text-color': '#00e5ff', 'text-halo-color': '#000', 'text-halo-width': 1.5 } });
+  }
   if (!map.getLayer('sel-ac-ring')) {
     map.addLayer({ id: 'sel-ac-ring', type: 'circle', source: 'sel-ac-point',
       paint: { 'circle-radius': 14, 'circle-color': 'rgba(0,0,0,0)', 'circle-stroke-width': 1.5, 'circle-stroke-color': '#00e5ff' } });
@@ -102,6 +123,13 @@ function ensureAircraftLayers(map: maplibregl.Map) {
       'icon-image': 'plane-cyan', 'icon-size': 1.25, 'icon-rotate': ['get', 'heading'],
       'icon-rotation-alignment': 'map', 'icon-allow-overlap': true, 'icon-ignore-placement': true,
     } });
+  }
+  if (!map.getLayer('sel-ac-label')) {
+    map.addLayer({ id: 'sel-ac-label', type: 'symbol', source: 'sel-ac-point', layout: {
+      'text-field': ['concat', ['get', 'callsign'], '\n', ['get', 'model']],
+      'text-size': 9.5, 'text-font': ['Noto Sans Bold'], 'text-offset': [0, 1.8], 'text-line-height': 1.1,
+      'text-allow-overlap': true, 'text-ignore-placement': true,
+    }, paint: { 'text-color': '#00e5ff', 'text-halo-color': '#000', 'text-halo-width': 1.5 } });
   }
 }
 
@@ -355,24 +383,96 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
   useEffect(() => () => { radioAudioRef.current?.pause(); radioAudioRef.current = null; }, []);
   /** The flight to a clicked aircraft, so its first live fix can finish it where the aircraft really is. */
   const acFlightRef = useRef<{ at: number; zoom: number } | null>(null);
+  /** The icao24 the route/track fetches belong to, so a late answer can't draw on a new selection. */
+  const acHexRef = useRef<string | null>(null);
+  /** The selected aircraft's callsign/type, for the label the moving marker carries. */
+  const acPropsRef = useRef<{ callsign: string; model: string }>({ callsign: '', model: '' });
   /** Selects an aircraft: its own live marker takes over from the feed's, which would sit where the feed last put it. */
   const selectAircraft = useCallback((sel: AircraftSelection, icon: string, featureId: unknown) => {
     const map = mapRef.current;
     if (!map) return;
     ensureAircraftLayers(map);
+    acHexRef.current = sel.icao24;
+    acPropsRef.current = {
+      callsign: sel.callsign || sel.icao24.toUpperCase(),
+      model: [sel.feed.model, sel.feed.registration].filter(s => s && s !== 'Unknown' && s !== 'N/A').join(' · ') || (sel.feed.aircraft_category === 'heli' ? 'HELI' : ''),
+    };
     map.setLayoutProperty('sel-ac-icon', 'icon-image', icon);
     map.setPaintProperty('sel-ac-ring', 'circle-stroke-color', sel.color);
     for (const id of Object.keys(FLIGHT_LAYERS)) {
       if (map.getLayer(id)) map.setFilter(id, ['!=', ['get', 'icao24'], featureId as string]);
+      if (map.getLayer(`${id}-label`)) map.setFilter(`${id}-label`, ['!=', ['get', 'icao24'], featureId as string]);
     }
+    if (map.getLayer('fl-trails')) map.setFilter('fl-trails', ['!=', ['get', 'icao24'], featureId as string]);
+    if (map.getLayer('sel-ac-route-line')) map.setPaintProperty('sel-ac-route-line', 'line-color', sel.color);
+    if (map.getLayer('sel-ac-track-line')) map.setPaintProperty('sel-ac-track-line', 'line-color', sel.color);
+    if (map.getLayer('sel-ac-label')) map.setPaintProperty('sel-ac-label', 'text-color', sel.color);
+    if (map.getLayer('sel-ac-route-end')) map.setPaintProperty('sel-ac-route-end', 'text-color', sel.color);
     setSelectedAircraft(sel);
+
+    // Draw the path: the flown track behind and the route arc ahead. The feed
+    // knows neither, so both come from the identity/route lookups the card
+    // already uses; a missed route falls back to a heading projection.
+    const hex = sel.icao24;
+    const routeSrc = () => map.getSource('sel-ac-route') as maplibregl.GeoJSONSource | undefined;
+    fetch(`/api/aircraft?icao24=${encodeURIComponent(hex)}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        const src = map.getSource('sel-ac-track') as maplibregl.GeoJSONSource | undefined;
+        if (!src || hex !== acHexRef.current) return;
+        const track = Array.isArray(d?.track) ? d.track.filter((p: unknown) => Array.isArray(p) && p.length >= 2) : [];
+        src.setData(track.length > 1
+          ? { type: 'FeatureCollection', features: [{ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: track } }] }
+          : EMPTY_FC);
+      })
+      .catch(() => {});
+    const q = new URLSearchParams({
+      callsign: sel.callsign.replace(/\s+/g, ''), icao24: hex,
+      lat: String(sel.feed.lat), lng: String(sel.feed.lng), speed: String(sel.feed.speed_knots ?? 0),
+    });
+    fetch(`/api/flight-route?${q}`)
+      .then(r => (r.ok ? r.json() : null))
+      .then(d => {
+        const src = routeSrc();
+        if (!src || hex !== acHexRef.current) return;
+        if (d?.found && Array.isArray(d.arc) && d.arc.length > 1) {
+          const feats: GeoJSON.Feature[] = [
+            { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: d.arc } },
+          ];
+          for (const [end, p] of [['origin', d.origin], ['destination', d.destination]] as const) {
+            if (p?.lat != null && p?.lng != null) feats.push({
+              type: 'Feature', properties: { label: p.iata || p.icao || end },
+              geometry: { type: 'Point', coordinates: [p.lng, p.lat] },
+            });
+          }
+          src.setData({ type: 'FeatureCollection', features: feats });
+        } else {
+          // No filed route — project 20 minutes ahead on the current heading.
+          const gs = sel.feed.speed_knots;
+          const deg = sel.feed.heading;
+          if (!gs || deg == null) { src.setData(EMPTY_FC); return; }
+          const ahead = travel(sel.feed.lat, sel.feed.lng, deg, gs * 1852 * (20 / 60));
+          src.setData({ type: 'FeatureCollection', features: [{
+            type: 'Feature', properties: {},
+            geometry: { type: 'LineString', coordinates: [[sel.feed.lng, sel.feed.lat], [ahead.lng, ahead.lat]] },
+          }] });
+        }
+      })
+      .catch(() => {});
   }, []);
   const clearAircraft = useCallback(() => {
     setSelectedAircraft(null);
+    acHexRef.current = null;
     const map = mapRef.current;
     if (!map) return;
-    for (const id of Object.keys(FLIGHT_LAYERS)) if (map.getLayer(id)) map.setFilter(id, null);
-    (map.getSource('sel-ac-point') as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    for (const id of Object.keys(FLIGHT_LAYERS)) {
+      if (map.getLayer(id)) map.setFilter(id, null);
+      if (map.getLayer(`${id}-label`)) map.setFilter(`${id}-label`, null);
+    }
+    if (map.getLayer('fl-trails')) map.setFilter('fl-trails', null);
+    for (const s of ['sel-ac-point', 'sel-ac-track', 'sel-ac-route']) {
+      (map.getSource(s) as maplibregl.GeoJSONSource | undefined)?.setData(EMPTY_FC);
+    }
   }, []);
   /** Each second from the card: the aircraft where it is now. */
   const onAircraftMap = useCallback((st: AircraftMapState) => {
@@ -386,7 +486,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       if (performance.now() - flight.at < SAT_FLIGHT_REDIRECT_MS + 1000) map!.easeTo({ center: [st.lng, st.lat], zoom: flight.zoom, duration: 900 });
     }
     point.setData({ type: 'FeatureCollection', features: [{
-      type: 'Feature', properties: { heading: st.trackDeg ?? 0 }, geometry: { type: 'Point', coordinates: [st.lng, st.lat] },
+      type: 'Feature', properties: { heading: st.trackDeg ?? 0, ...acPropsRef.current }, geometry: { type: 'Point', coordinates: [st.lng, st.lat] },
     }] });
   }, []);
 
@@ -590,7 +690,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked','air-quality','aq-stations',
       'osm-dams', 'osm-datacenters', 'osm-military', 'osm-airports', 'osm-cities', 'disputed-areas',
       'borders-countries', 'borders-provinces', 'osm-places',
-      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams', 'ukmto', 'advisories', 'sanctions', 'weather-alerts', 'refugees', 'unrest', 'instability', 'svc-status', 'sanctioned-assets', 'tv-channels'];
+      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams', 'ukmto', 'advisories', 'sanctions', 'weather-alerts', 'refugees', 'unrest', 'instability', 'svc-status', 'sanctioned-assets', 'tv-channels', 'flight-trails'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
 
       // DeFlock ALPR cameras — hourly MVT extracts, served with open CORS so
@@ -1503,6 +1603,24 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         }, paint: { 'icon-opacity': 0.85 }});
       });
 
+      // Heading projection: a short dash ahead of each airborne aircraft along
+      // its track. Length comes from ground speed so slow movers stay stubby.
+      map.addLayer({ id: 'fl-trails', type: 'line', source: 'flight-trails', minzoom: 4,
+        layout: { 'line-cap': 'round' }, paint: {
+        'line-color': ['get', 'color'], 'line-width': ['interpolate', ['linear'], ['zoom'], 4, 0.8, 8, 1.4],
+        'line-opacity': 0.5, 'line-dasharray': [2.5, 2],
+      }});
+
+      // Callsign + type at the zooms where individual aircraft are readable.
+      ['fl-commercial','fl-private','fl-jets','fl-military'].forEach(id => {
+        map.addLayer({ id: `${id}-label`, type: 'symbol', source: id === 'fl-commercial' ? 'flights' : id === 'fl-private' ? 'private-fl' : id === 'fl-jets' ? 'jets' : 'military',
+          minzoom: 7, layout: {
+          'text-field': ['concat', ['get', 'callsign'], '\n', ['get', 'model']],
+          'text-size': 8.5, 'text-font': ['Noto Sans Regular'], 'text-offset': [0, 1.4], 'text-line-height': 1.1,
+          'text-allow-overlap': false, 'text-optional': true,
+        }, paint: { 'text-color': '#ECEFF1', 'text-halo-color': '#000', 'text-halo-width': 1.2, 'text-opacity': 0.85 }});
+      });
+
       // Route layers are added later (after setMapReady) so they render on top of everything.
 
       // Balloons (moving entities)
@@ -1707,7 +1825,8 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
 
     // ── Flights: a click opens the aircraft card and takes the camera to it ──
     Object.entries(FLIGHT_LAYERS).forEach(([layer, [icon, colour]]) => {
-      map.on('click', layer, e => {
+      for (const id of [layer, `${layer}-label`])
+      map.on('click', id, e => {
         const f = e.features?.[0];
         const p = f?.properties as any;
         if (!f || !p?.icao24) return;
@@ -1730,7 +1849,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     });
     // A click anywhere that is not an aircraft lets the selected one go.
     map.on('click', e => {
-      const layers = [...Object.keys(FLIGHT_LAYERS), 'sel-ac-icon'].filter(id => map.getLayer(id));
+      const layers = [...Object.keys(FLIGHT_LAYERS), ...Object.keys(FLIGHT_LAYERS).map(id => `${id}-label`), 'sel-ac-icon', 'sel-ac-label', 'sel-ac-route-line'].filter(id => map.getLayer(id));
       if (!map.queryRenderedFeatures(e.point, { layers }).length) clearAircraft();
     });
 
@@ -3710,6 +3829,28 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setGeo('private-fl', activeLayers.private ? toFeatures(data.private_flights, 2) : []);
     setGeo('jets', activeLayers.jets ? toFeatures(data.private_jets, 2) : []);
     setGeo('military', activeLayers.military ? toFeatures(data.military_flights) : []);
+
+    // A projected path ahead of each airborne aircraft: 20 minutes of travel
+    // at its reported ground speed on its current heading. Grounded aircraft
+    // and trackers without a speed report get no line.
+    const trailFeatures: any[] = [];
+    const trailSets: [any[], number, string][] = [
+      [data.commercial_flights, 10, paletteRef.current.flightCivil],
+      [data.private_flights, 2, paletteRef.current.flightPrivate],
+      [data.private_jets, 2, paletteRef.current.flightGov],
+      [data.military_flights, 1, paletteRef.current.flightMilitary],
+    ];
+    trailSets.forEach(([arr, decimate, color], i) => {
+      const on = [activeLayers.flights, activeLayers.private, activeLayers.jets, activeLayers.military][i];
+      if (!on || !arr) return;
+      arr.filter((_: any, n: number) => n % decimate === 0).forEach((f: any) => {
+        if (f.grounded || typeof f.heading !== 'number' || !(f.speed_knots > 0)) return;
+        const end = travel(f.lat, f.lng, f.heading, Math.min(f.speed_knots, 1200) * 1852 * (20 / 60));
+        trailFeatures.push({ type: 'Feature', geometry: { type: 'LineString', coordinates: [[f.lng, f.lat], [end.lng, end.lat]] },
+          properties: { icao24: f.icao24, color } });
+      });
+    });
+    setGeo('flight-trails', trailFeatures);
   }, [mapReady, data.commercial_flights, data.private_flights, data.private_jets, data.military_flights, activeLayers.flights, activeLayers.private, activeLayers.jets, activeLayers.military]);
 
   /**
@@ -4589,10 +4730,11 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['malware-glow','malware-dots','malware-label','malware-new-ring'], activeLayers.malware);
     setVis(['cyber-heads','cyber-labels'], (activeLayers as any).cyber_attacks);
     setVis(['day-night-fill'], activeLayers.day_night);
-    setVis(['fl-commercial'], activeLayers.flights);
-    setVis(['fl-private'], activeLayers.private);
-    setVis(['fl-jets'], activeLayers.jets);
-    setVis(['fl-military'], activeLayers.military);
+    setVis(['fl-commercial','fl-commercial-label'], activeLayers.flights);
+    setVis(['fl-private','fl-private-label'], activeLayers.private);
+    setVis(['fl-jets','fl-jets-label'], activeLayers.jets);
+    setVis(['fl-military','fl-military-label'], activeLayers.military);
+    setVis(['fl-trails'], activeLayers.flights || activeLayers.private || activeLayers.jets || activeLayers.military);
     setVis(['cctv-glow','cctv-dots','cctv-label'], activeLayers.cctv);
     setVis(['fires-heat'], activeLayers.fires);
     setVis(['weather-glow','weather-dots','weather-label'], activeLayers.weather);

@@ -1,6 +1,7 @@
 
 import { NextResponse } from 'next/server';
 import { stealthFetch } from '@/lib/stealthFetch';
+import { aircraftDb, enrichFlight } from '@/lib/aircraft-db';
 
 export const maxDuration = 60;
 
@@ -143,7 +144,12 @@ async function fetchAdsbFiRegion(lat: number, lon: number): Promise<any[]> {
   return [];
 }
 
-function classifyFlight(f: any) {
+function classifyFlight(f: any, registry?: Map<string, import('@/lib/aircraft-db').AircraftIdentity>) {
+  // The registry lookup happens before any type test so OpenSky airframes
+  // (which carry no `t`) classify on their real ICAO designator too.
+  const reg = f.hex ? registry?.get(String(f.hex).toLowerCase()) : undefined;
+  if (reg && !f.t) f.t = reg.typeCode || undefined;
+  if (reg && !f.r) f.r = reg.registration || undefined;
   const modelUpper = (f.t || '').toUpperCase();
   const flightStr = (f.flight || '').trim().toUpperCase();
   const dbFlags = (f.dbFlags || 0);
@@ -433,9 +439,14 @@ export async function GET() {
     const military: any[] = [];
     const gpsJamming: any[] = [];
 
+    // tar1090-db fills in type/registration for the aircraft OpenSky reports
+    // without them (~99% of the snapshot) — one bulk file, not a lookup per tail.
+    const registry = await aircraftDb();
+
     for (const raw of allRaw) {
-      const flight = classifyFlight(raw);
+      const flight = classifyFlight(raw, registry);
       if (!flight) continue;
+      enrichFlight(flight, registry);
 
       if (typeof flight.nac_p === 'number' && flight.nac_p <= JAMMING_NACAP_THRESHOLD && !flight.grounded) {
         gpsJamming.push({ lat: flight.lat, lng: flight.lng, nac_p: flight.nac_p, callsign: flight.callsign });
