@@ -43,6 +43,7 @@ export interface SanctionEntry {
   identifiers?: string[];
   first_seen?: string;
   last_seen?: string;
+  last_change?: string;
 }
 
 interface LoadedList {
@@ -143,6 +144,7 @@ async function loadList(): Promise<LoadedList> {
         identifiers: idx('identifiers'),
         first_seen: idx('first_seen'),
         last_seen: idx('last_seen'),
+        last_change: idx('last_change'),
       };
 
       const entries: SanctionEntry[] = [];
@@ -164,6 +166,7 @@ async function loadList(): Promise<LoadedList> {
             : [],
           first_seen: i.first_seen >= 0 ? row[i.first_seen] : undefined,
           last_seen: i.last_seen >= 0 ? row[i.last_seen] : undefined,
+          last_change: i.last_change >= 0 ? row[i.last_change] : undefined,
         };
         entries.push(entry);
 

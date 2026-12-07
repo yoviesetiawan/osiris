@@ -79,10 +79,29 @@ Frontend wiring (matching existing layer conventions):
 
 ## 7. Rules Compliance
 
-- No simulated data: radiation rebuilt from real measurements precisely because the prior synthetic route was reverted; sanctioned assets mark approximations with `approx`.
-- Attribution/license carried per endpoint (OFAC/OpenSanctions CC-BY 4.0, Safecast CC-BY-SA, Panoramax CC-BY-SA, iptv-org public).
+- No simulated data: radiation rebuilt from real measurements precisely because the prior synthetic route was reverted; sanctioned assets mark approximations with `approx`; dark vessels report `not_broadcasting`, never inferred positions.
+- Attribution/license carried per endpoint (OFAC/OpenSanctions CC-BY 4.0, Safecast CC-BY-SA, Panoramax CC-BY-SA, iptv-org public, GDACS public).
 - All probing was unauthenticated public surface only.
 
-## 8. Residual Gaps (next pass)
+## 8. Second batch (parity pass 2)
 
-NAVAREA warnings, lightning strikes, crowd reports, dark-vessel heuristics (AIS gap detection — computable from `shipsCache` dropouts), straits congestion counters (PortWatch exists; extend), convergencias/correlations layer.
+| Route | ARGOS equivalent | Data |
+|---|---|---|
+| `/api/gdacs` | `/api/gdacs` | 76 live disaster events (EQ/TC/FL/VO/DR/WF) with alert levels + report links |
+| `/api/sanctions-changes?days=&limit=` | `/api/sanctions/changes` | SDN additions (`first_seen`) + amendments (`last_change`) — new column parsed |
+| `/api/dark-vessels` | `/api/dark-vessels` | SDN vessels with MMSI absent from live AIS → `not_broadcasting` (honest caveat) |
+| `/api/vip` | `/api/vip*` | Gov/VIP transport callsigns over live flights (RSD/CTM/GAF/SAM/PAT/AF1…) — verified live: PAT326, SAM887, SAM077. Civil airline codes (HVN/SVA/KAC) deliberately excluded after false positive |
+
+## 9. Full parity matrix (157 ARGOS endpoints → OSIRIS)
+
+**Covered:** cameras, flights (+military/private/jets/emergencies), vessels+ports+chokepoints, quakes, fires+perimeters, cyclones, weather+severe-weather, advisories, outbreaks, conflicts+frontlines+ucdp+unrest+instability, gdelt+events+hechos-equivalent, news+media, radio+tv, infra (nuclear/dams/datacenters/military/airports/ports/power via OSM), subdivisions (provinces borders), satellites+launches, gpsjam, markets+commodities+networth-equivalents, cyber+outages, streets/photos (mapillary+panoramax), clouds+wind+rain+radar, air quality, osint+ai+intel+region dossiers, sanctions (search+pressure+assets+changes+dark-vessels), service status, street-level, crowdsourced disaster (petabencana≈crowd-lite), geocoding/directions/transit.
+
+**Not buildable on free/keyless sources (documented, not faked):**
+- `/api/vantor` — Maxar commercial tasking imagery, no open equivalent
+- `/api/rayos` — Blitzortung lightning requires receiver contribution/auth
+- `/api/navarea` — NAVAREA MSI warnings have no clean free API (NGA portal gated)
+- `/api/crowd/*`, `/api/community/*`, `/api/muro`, `/api/tl/lista` — account/community features (out of scope: user-generated, needs auth)
+- `/api/balance_militar`, `/api/perdidas` — IISS/Oryx curated data, no free feed
+- `/api/convergencias`, `/api/correlaciones` — proprietary correlation analytics (would be speculative)
+- `/api/tv/ahora` — EPG now-playing (iptv-org/epg is a multi-GB dataset)
+- `/api/account/*`, `/api/pro/*`, `/api/auth/*`, `/api/affiliate/*`, `/api/embed/*`, `/api/exp/*` — commercial SaaS features, intentionally absent
