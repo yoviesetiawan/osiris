@@ -1,10 +1,36 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest, NextFetchEvent } from 'next/server';
 
+/* Per-IP token bucket for /api/* — the OSINT routes carry their own
+   isRateLimited, but every other API route had none at all, so one client
+   could fan out requests across endpoints with no ceiling. In-memory is
+   right here: this app deploys as a single standalone node process, so the
+   map survives reloads, and on multi-isolate platforms it still caps each
+   isolate, degrading gracefully rather than silently allowing a flood. */
+const API_WINDOW_MS = 60_000;
+const API_LIMIT = 300;
+const apiHits = new Map<string, { n: number; reset: number }>();
+function apiLimited(ip: string): boolean {
+  const now = Date.now();
+  const h = apiHits.get(ip);
+  if (!h || now > h.reset) { apiHits.set(ip, { n: 1, reset: now + API_WINDOW_MS }); return false; }
+  h.n += 1;
+  return h.n > API_LIMIT;
+}
+// Bound the map so a spoofed-IP flood can't grow memory without limit.
+setInterval(() => { const now = Date.now(); for (const [k, v] of apiHits) if (now > v.reset) apiHits.delete(k); }, API_WINDOW_MS).unref();
+
 export function middleware(request: NextRequest, event: NextFetchEvent) {
   const url = request.nextUrl.pathname;
   
   const ip = request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for') || '127.0.0.1';
+
+  if (url.startsWith('/api')) {
+    if (apiLimited(ip)) {
+      return NextResponse.json({ error: 'rate_limited' }, { status: 429, headers: { 'Retry-After': '60' } });
+    }
+    return NextResponse.next();
+  }
   const userAgent = request.headers.get('user-agent') || 'Unknown OSIRIS Client';
   
   const basePayload = {
