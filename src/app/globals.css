@@ -334,6 +334,12 @@ html:has(.docs-root) body {
   will-change: transform;
 }
 
+/* Breaking banner rotation progress — fills over one item's dwell time */
+@keyframes banner-progress {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+
 /* ═══════════════════════════════════════════════════════════════
    MAP OVERRIDES
    ═══════════════════════════════════════════════════════════════ */

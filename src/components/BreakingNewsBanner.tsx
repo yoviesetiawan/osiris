@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ChevronRight, X } from 'lucide-react';
+import { ChevronRight, X } from 'lucide-react';
 import { toWarning, type WarningAlert } from './LiveAlerts';
 
 /**
@@ -37,10 +37,12 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : nul
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 
 const LEVEL_COLOR: Record<Level, string> = {
-  critical: '#FF3D3D',
-  high: '#FF6B35',
-  medium: '#FFB020',
+  critical: '#FF453A',
+  high: '#FF9F43',
+  medium: '#FFD60A',
 };
+
+const ROTATE_MS = 9000;
 
 const timeAgo = (ts: number) => {
   const s = Math.max(0, (Date.now() - ts) / 1000);
@@ -132,7 +134,7 @@ export default function BreakingNewsBanner({ data, onLocate }: Props) {
   useEffect(() => { setIndex(0); }, [sig]);
   useEffect(() => {
     if (!visible || paused || items.length < 2) return;
-    const t = setInterval(() => setIndex((i) => (i + 1) % items.length), 9000);
+    const t = setInterval(() => setIndex((i) => (i + 1) % items.length), ROTATE_MS);
     return () => clearInterval(t);
   }, [visible, paused, items.length]);
 
@@ -142,61 +144,111 @@ export default function BreakingNewsBanner({ data, onLocate }: Props) {
 
   return (
     <div
-      className="fixed top-12 md:top-[64px] left-1/2 -translate-x-1/2 z-[450] w-[min(92vw,620px)] pointer-events-auto"
+      className="fixed top-12 md:top-[60px] left-1/2 -translate-x-1/2 z-[450] w-[min(94vw,560px)] pointer-events-auto"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
     >
       <div
-        className="flex items-center gap-2.5 pl-3 pr-2 py-2 rounded-lg backdrop-blur-md border shadow-[0_4px_24px_rgba(0,0,0,0.5)]"
-        style={{ background: 'rgba(24,6,10,0.92)', borderColor: `${color}66` }}
+        className="relative overflow-hidden rounded-xl backdrop-blur-xl"
+        style={{
+          background: 'rgba(9,11,15,0.88)',
+          border: '1px solid rgba(255,255,255,0.08)',
+          boxShadow: `0 8px 32px rgba(0,0,0,0.55), 0 0 0 1px rgba(0,0,0,0.4), 0 1px 0 rgba(255,255,255,0.04) inset`,
+        }}
       >
-        <span className="relative flex h-2 w-2 flex-shrink-0">
-          <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-60" style={{ background: color }} />
-          <span className="relative inline-flex rounded-full h-2 w-2" style={{ background: color }} />
-        </span>
-        <span className="text-[9px] font-mono font-bold tracking-[0.22em] flex-shrink-0" style={{ color }}>
-          BREAKING
-        </span>
-        <button
-          type="button"
-          onClick={() => item.lat != null && item.lng != null && onLocate(item.lat, item.lng, { zoom: 6 })}
-          className="flex-1 min-w-0 text-left group"
-          title={item.lat != null ? 'Fly to location' : undefined}
-        >
-          <div className="flex items-center gap-1.5">
-            <AlertTriangle className="w-3 h-3 flex-shrink-0" style={{ color }} />
-            <span className="text-[11.5px] font-medium text-white/95 truncate group-hover:text-white">
-              {item.title}
-            </span>
-            {item.lat != null && <ChevronRight className="w-3 h-3 text-white/40 group-hover:text-white/80 flex-shrink-0" />}
-          </div>
-          <div className="text-[9px] font-mono text-white/45 truncate mt-px">{item.sub}</div>
-        </button>
-        {item.url && (
-          <a
-            href={item.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            className="flex-shrink-0 text-white/40 hover:text-white/90 transition-colors px-1"
-            title="Open source"
+        {/* severity rail */}
+        <span
+          className="absolute inset-y-0 left-0 w-[3px]"
+          style={{ background: `linear-gradient(180deg, ${color}, ${color}55)`, boxShadow: `0 0 12px ${color}66` }}
+        />
+
+        <div className="flex items-center gap-3 pl-4 pr-2.5 pt-2.5 pb-2">
+          {/* severity chip */}
+          <span
+            className="flex items-center gap-1.5 flex-shrink-0 rounded-md px-1.5 py-[3px] text-[8.5px] font-mono font-bold tracking-[0.2em]"
+            style={{ color, background: `${color}1A`, border: `1px solid ${color}40` }}
           >
-            <svg viewBox="0 0 24 24" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-          </a>
-        )}
-        {items.length > 1 && (
-          <span className="flex-shrink-0 text-[9px] font-mono text-white/35">
-            {index % items.length + 1}/{items.length}
+            <span className="relative flex h-1.5 w-1.5">
+              <span className="animate-ping absolute inline-flex h-full w-full rounded-full opacity-60" style={{ background: color }} />
+              <span className="relative inline-flex rounded-full h-1.5 w-1.5" style={{ background: color }} />
+            </span>
+            BREAKING
           </span>
-        )}
-        <button
-          type="button"
-          onClick={() => setDismissedSig(sig)}
-          className="flex-shrink-0 text-white/35 hover:text-white/90 transition-colors p-0.5"
-          title="Dismiss until new breaking items"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
+
+          {/* title + meta — one click target flies the map */}
+          <button
+            type="button"
+            onClick={() => item.lat != null && item.lng != null && onLocate(item.lat, item.lng, { zoom: 6 })}
+            className="flex-1 min-w-0 text-left group"
+            title={item.lat != null ? 'Fly to location' : undefined}
+          >
+            <div className="flex items-baseline gap-1 min-w-0">
+              <span className="text-[12px] font-medium leading-snug text-white/90 truncate group-hover:text-white transition-colors">
+                {item.title}
+              </span>
+              {item.lat != null && <ChevronRight className="w-3 h-3 self-center text-white/30 group-hover:text-white/70 transition-colors flex-shrink-0" />}
+            </div>
+            <div className="text-[9px] font-mono text-white/40 truncate mt-0.5 tracking-wide">{item.sub}</div>
+          </button>
+
+          {/* actions */}
+          <div className="flex items-center gap-0.5 flex-shrink-0">
+            {item.url && (
+              <a
+                href={item.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="rounded-md p-1.5 text-white/35 hover:text-white/90 hover:bg-white/[0.07] transition-colors"
+                title="Open source"
+              >
+                <svg viewBox="0 0 24 24" className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => setDismissedSig(sig)}
+              className="rounded-md p-1.5 text-white/35 hover:text-white/90 hover:bg-white/[0.07] transition-colors"
+              title="Dismiss until new breaking items"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* footer: pager dots + progress */}
+        <div className="relative flex items-center justify-center pb-[5px] pt-[2px]">
+          {items.length > 1 && (
+            <div className="flex items-center gap-[5px]">
+              {items.map((it, i) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  onClick={() => setIndex(i)}
+                  aria-label={`Item ${i + 1}`}
+                  className="rounded-full transition-all duration-300"
+                  style={{
+                    width: i === index % items.length ? 14 : 4,
+                    height: 4,
+                    background: i === index % items.length ? color : 'rgba(255,255,255,0.18)',
+                  }}
+                />
+              ))}
+            </div>
+          )}
+          {/* rotation progress — hairline along the bottom edge */}
+          <span className="absolute bottom-0 left-0 right-0 h-[2px] bg-white/[0.04]">
+            <span
+              key={item.id}
+              className="block h-full origin-left"
+              style={{
+                background: `linear-gradient(90deg, ${color}66, ${color})`,
+                animation: paused || items.length < 2 ? 'none' : `banner-progress ${ROTATE_MS}ms linear forwards`,
+                transform: paused || items.length < 2 ? 'scaleX(0)' : undefined,
+              }}
+            />
+          </span>
+        </div>
       </div>
     </div>
   );
