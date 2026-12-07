@@ -9,16 +9,23 @@ import type { NextRequest, NextFetchEvent } from 'next/server';
    isolate, degrading gracefully rather than silently allowing a flood. */
 const API_WINDOW_MS = 60_000;
 const API_LIMIT = 300;
+const API_HITS_CAP = 10_000;
 const apiHits = new Map<string, { n: number; reset: number }>();
 function apiLimited(ip: string): boolean {
   const now = Date.now();
+  /* Bounded without a timer — sweep expired entries once the map grows past
+     the cap so a spoofed-IP flood can't grow memory without limit. Module
+     scope must stay free of Node-only APIs (unref, etc.): this file runs in
+     the edge proxy runtime where they don't exist. */
+  if (apiHits.size > API_HITS_CAP) {
+    for (const [k, v] of apiHits) if (now > v.reset) apiHits.delete(k);
+    if (apiHits.size > API_HITS_CAP) apiHits.clear();
+  }
   const h = apiHits.get(ip);
   if (!h || now > h.reset) { apiHits.set(ip, { n: 1, reset: now + API_WINDOW_MS }); return false; }
   h.n += 1;
   return h.n > API_LIMIT;
 }
-// Bound the map so a spoofed-IP flood can't grow memory without limit.
-setInterval(() => { const now = Date.now(); for (const [k, v] of apiHits) if (now > v.reset) apiHits.delete(k); }, API_WINDOW_MS).unref();
 
 export function middleware(request: NextRequest, event: NextFetchEvent) {
   const url = request.nextUrl.pathname;
@@ -80,6 +87,6 @@ export function middleware(request: NextRequest, event: NextFetchEvent) {
    map's critical path. Analytics wants page views; asset fetches are not one. */
 export const config = {
   matcher: [
-    '/((?!api|_next/static|_next/image|vendor|favicon.ico|sitemap.xml|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|mjs|js|css|json|pbf|mvt|woff|woff2|ico|txt)$).*)',
+    '/((?!_next/static|_next/image|vendor|favicon.ico|sitemap.xml|robots.txt|.*\\.(?:svg|png|jpg|jpeg|gif|webp|mjs|js|css|json|pbf|mvt|woff|woff2|ico|txt)$).*)',
   ],
 }
