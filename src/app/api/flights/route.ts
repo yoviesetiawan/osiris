@@ -567,7 +567,7 @@ export async function GET() {
       // is visible in the payload rather than silently emptying the map.
       providers: {
         adsbfi_mil:      milCount,
-        adsbfi_regional: openSkyWorked ? 0 : allRaw.length - milCount - sparseSnapshot.length,
+        adsbfi_regional: openSkyWorked ? 0 : allRaw.length - milCount - sparseSnapshot.length - afMap.size,
         adsbfi_sparse:   sparseSnapshot.length,
         airframes_acars: afMap.size,
         opensky:         osSnapshot.length,

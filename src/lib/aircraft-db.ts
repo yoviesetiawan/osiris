@@ -35,8 +35,11 @@ interface Cache {
   fetchedAt: number;
 }
 
+const FAIL_BACKOFF_MS = 10 * 60 * 1000;
+
 let cache: Cache | null = null;
 let inflight: Promise<Map<string, AircraftIdentity>> | null = null;
+let failedAt = 0;
 
 function parse(text: string): Map<string, AircraftIdentity> {
   // Columns: icao24 ; registration ; type ; dbFlags ; name ; year ; owner ;
@@ -62,6 +65,7 @@ function parse(text: string): Map<string, AircraftIdentity> {
 async function load(): Promise<Map<string, AircraftIdentity>> {
   if (cache && Date.now() - cache.fetchedAt < TTL_MS) return cache.map;
   if (inflight) return inflight;
+  if (Date.now() - failedAt < FAIL_BACKOFF_MS) return cache?.map ?? new Map();
 
   inflight = (async () => {
     try {
@@ -74,6 +78,7 @@ async function load(): Promise<Map<string, AircraftIdentity>> {
       cache = { map, fetchedAt: Date.now() };
     } catch (e) {
       console.warn('[aircraft-db]', e);
+      failedAt = Date.now();
     } finally {
       inflight = null;
     }
@@ -105,8 +110,9 @@ export function enrichFlight<F extends { icao24?: string; model?: string; regist
   if ((!flight.registration || flight.registration === 'N/A') && id.registration) {
     flight.registration = id.registration;
   }
-  (flight as any).model_name = id.typeName || null;
-  (flight as any).operator = id.owner || null;
+  const f = flight as any;
+  if (f.model_name == null) f.model_name = id.typeName || null;
+  if (f.operator == null) f.operator = id.owner || null;
 }
 
 /** The parsed registry, for callers that enrich a whole array themselves. */

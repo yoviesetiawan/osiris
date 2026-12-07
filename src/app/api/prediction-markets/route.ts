@@ -27,8 +27,15 @@ async function build() {
     })
     .map((e: any) => {
       const m = (e.markets ?? [])[0];
-      const prices = m?.outcomePrices ? JSON.parse(m.outcomePrices) : [];
-      const outcomes = m?.outcomes ? JSON.parse(m.outcomes) : [];
+      // Polymarket sends these as JSON strings, but a malformed or already-
+      // decoded field must not take the whole route down with it.
+      const parseArr = (v: unknown): any[] => {
+        if (Array.isArray(v)) return v;
+        if (typeof v !== 'string') return [];
+        try { const d = JSON.parse(v); return Array.isArray(d) ? d : []; } catch { return []; }
+      };
+      const prices = parseArr(m?.outcomePrices);
+      const outcomes = parseArr(m?.outcomes);
       return {
         id: `pm-${e.id}`,
         title: e.title,
@@ -39,7 +46,7 @@ async function build() {
         end_date: e.endDate ?? null,
         image: e.icon || e.image || null,
         outcomes,
-        prices: prices.map((p: string) => Number(p)),
+        prices: prices.map((p: string) => Number(p)).filter(Number.isFinite),
         top_outcome: outcomes[0] && prices[0] != null ? `${outcomes[0]} ${(Number(prices[0]) * 100).toFixed(0)}%` : null,
         tags: (e.tags ?? []).map((t: any) => t.label).filter(Boolean).slice(0, 4),
       };
