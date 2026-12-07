@@ -73,7 +73,7 @@ const CLICKABLE_LAYERS: ReadonlySet<string> = new Set(['conflict-icons','cctv-do
   'transit-coverage-dots','fl-commercial','fl-private','fl-jets','fl-military','sel-ac-icon',
   'osm-dams-dots','osm-dc-dots','osm-mil-dots','osm-air-dots','osm-city-dots','disputed-areas-fill',
   'borders-countries-fill','borders-provinces-fill','osm-places-dots',
-  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label','webcams-dots','webcams-label']);
+  'gnss-cells-fill','cyclones-dots','cyclones-cone','launches-dots','alpr-us-dots','alpr-ca-dots','perimeters-fill','radio-dots','airspace-fill','ghostmaps-points','ghostmaps-fill','ghostmaps-line','petabencana-dots','petabencana-label','aq-dots','aq-stations-dots','aq-stations-label','panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs','portwatch-dots','portwatch-label','emergencies-dots','emergencies-label','disease-dots','disease-label','ucdp-dots','ucdp-label','displacement-dots','displacement-label','webcams-dots','webcams-label','ukmto-dots','ukmto-label','advisory-dots','advisory-label','sanctions-dots','sanctions-label']);
 
 /** The aircraft layers, their icons and the palette colour each is drawn in. */
 const FLIGHT_LAYERS: Record<string, [icon: string, colour: 'flightCivil' | 'flightPrivate' | 'flightGov' | 'flightMilitary']> = {
@@ -590,7 +590,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins', 'cctv-picked','air-quality','aq-stations',
       'osm-dams', 'osm-datacenters', 'osm-military', 'osm-airports', 'osm-cities', 'disputed-areas',
       'borders-countries', 'borders-provinces', 'osm-places',
-      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams'];
+      'gnss', 'cyclones', 'launches', 'fire-perimeters', 'radio', 'drone-airspace', 'ghost-maps', 'petabencana', 'portwatch', 'emergencies', 'disease', 'ucdp', 'displacement', 'windy-webcams', 'ukmto', 'advisories', 'sanctions'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
 
       // DeFlock ALPR cameras — hourly MVT extracts, served with open CORS so
@@ -1168,6 +1168,45 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         layout: { 'text-field': ['get','city'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
           'text-offset': [0, 1.3], 'text-optional': true },
         paint: { 'text-color': '#B2EBF2', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // UKMTO maritime incidents — reported attacks/advisories at sea.
+      // Severe flags (casualty/fire/sunk) burn red; routine reports stay ember.
+      map.addLayer({ id: 'ukmto-dots', type: 'circle', source: 'ukmto', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['zoom'], 0, 4, 5, 7, 10, 11],
+        'circle-color': ['case',
+          ['any', ['get','casualty'], ['get','fire'], ['get','sunk']], '#FF1744',
+          '#FF8A65'],
+        'circle-opacity': 0.9,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'ukmto-label', type: 'symbol', source: 'ukmto', minzoom: 4,
+        layout: { 'text-field': ['get','place_short'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.3], 'text-optional': true },
+        paint: { 'text-color': '#FFCCBC', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
+
+      // Travel advisories — one dot per country at its centroid, coloured by
+      // the US State Dept level (grey = alert/warning only, no level).
+      map.addLayer({ id: 'advisory-dots', type: 'circle', source: 'advisories', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get','level'], 0, 7, 1, 7, 2, 9, 3, 11, 4, 14],
+        'circle-color': ['match', ['get','level'], 4, '#FF3D3D', 3, '#FF9100', 2, '#FFD700', 1, '#4CAF50', '#78909C'],
+        'circle-opacity': 0.85,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'advisory-label', type: 'symbol', source: 'advisories', minzoom: 2,
+        layout: { 'text-field': ['get','country'], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.4], 'text-optional': true },
+        paint: { 'text-color': '#CFD8DC', 'text-halo-color': '#0B0F14', 'text-halo-width': 1.1 } });
+
+      // OFAC SDN sanctions pressure — purple dots scaled by listed entities.
+      map.addLayer({ id: 'sanctions-dots', type: 'circle', source: 'sanctions', paint: {
+        'circle-radius': ['interpolate', ['linear'], ['get','count'], 0, 5, 50, 8, 500, 13, 6000, 19],
+        'circle-color': '#9575CD', 'circle-opacity': 0.8,
+        'circle-stroke-color': '#0B0F14', 'circle-stroke-width': 1.5,
+      }});
+      map.addLayer({ id: 'sanctions-label', type: 'symbol', source: 'sanctions', minzoom: 1,
+        layout: { 'text-field': ['concat', ['get','country'], ' · ', ['get','count']], 'text-size': 9, 'text-font': ['DIN Pro Medium', 'Arial Unicode MS Regular'],
+          'text-offset': [0, 1.4], 'text-optional': true },
+        paint: { 'text-color': '#D1C4E9', 'text-halo-color': '#0B0F14', 'text-halo-width': 1 } });
 
       // Tropical cyclones — forecast cone, forecast + past track, eye marker.
       map.addLayer({ id: 'cyclones-cone', type: 'fill', source: 'cyclones', paint: {
@@ -2920,6 +2959,89 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       }));
     });
 
+    // UKMTO maritime incident → incident report card.
+    map.on('click', 'ukmto-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const flags = [p.fire && 'FIRE', p.sunk && 'SUNK', p.casualty && 'CASUALTIES', p.abandoned && 'ABANDONED', p.time_late && 'REPORTED LATE'].filter(Boolean).join(' · ');
+      popup(c, popupCard({
+        accent: '#FF8A65',
+        kind: 'MARITIME INCIDENT · UKMTO',
+        chip: p.casualty || p.fire || p.sunk
+          ? { text: 'SEVERE', tone: 'red' }
+          : { text: String(p.type || 'Incident').toUpperCase(), tone: 'orange' },
+        title: String(p.place || 'Incident location'),
+        subtitle: p.vessel_type ? `Vessel type: ${p.vessel_type}` : undefined,
+        facts: [
+          { label: 'Incident', value: p.incident_number != null ? `UKMTO ${p.incident_number}` : '—' },
+          { label: 'Date', value: p.ts ? new Date(Number(p.ts)).toISOString().slice(0, 10) : '—' },
+          ...(flags ? [{ label: 'Flags', value: flags, tone: 'red' as const }] : []),
+          ...(p.text ? [{ label: 'Report', value: String(p.text), wide: true }] : []),
+        ],
+        source: 'UKMTO · hormuz.data-tracking.net',
+        coords: c,
+        actions: [satelliteView(c[0], c[1], 7)],
+        wide: true,
+      }));
+    });
+
+    // Travel advisory → level card.
+    map.on('click', 'advisory-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const lvl = typeof p.level === 'number' && Number.isFinite(p.level) ? p.level : null;
+      const color = lvl === 4 ? '#FF3D3D' : lvl === 3 ? '#FF9100' : lvl === 2 ? '#FFD700' : lvl === 1 ? '#4CAF50' : '#78909C';
+      const latest = p.latest && typeof p.latest === 'object' ? (p.latest as any) : {};
+      popup(c, popupCard({
+        accent: color,
+        kind: 'TRAVEL ADVISORY · US STATE DEPT',
+        chip: lvl != null
+          ? { text: `LEVEL ${lvl} · ${String(p.level_label || '').toUpperCase()}`, tone: lvl >= 3 ? 'red' : lvl === 2 ? 'orange' : 'green' }
+          : { text: 'ALERT / WARNING', tone: 'muted' },
+        title: String(p.country || 'Country'),
+        facts: [
+          { label: 'Latest', value: String(latest.title || '—').slice(0, 160) },
+          ...(latest.summary ? [{ label: 'Summary', value: String(latest.summary).slice(0, 400), wide: true }] : []),
+          { label: 'Published', value: latest.ts ? new Date(Number(latest.ts)).toISOString().slice(0, 10) : '—' },
+          ...(Number(p.alerts) > 0 ? [{ label: 'Other alerts', value: String(p.alerts) }] : []),
+        ],
+        source: 'US Department of State',
+        coords: c,
+        actions: [
+          ...(latest.url ? [{ label: 'Advisory', href: String(latest.url) }] : []),
+          satelliteView(c[0], c[1], 5),
+        ],
+        wide: true,
+      }));
+    });
+
+    // Sanctioned country → SDN pressure card.
+    map.on('click', 'sanctions-dots', e => {
+      const p = e.features?.[0]?.properties;
+      if (!p) return;
+      const c: [number, number] = [e.lngLat.lng, e.lngLat.lat];
+      const ents = Array.isArray(p.entities) ? p.entities.slice(0, 8) : [];
+      popup(c, popupCard({
+        accent: '#9575CD',
+        kind: 'SANCTIONS · OFAC SDN',
+        chip: { text: `${Number(p.count || 0).toLocaleString()} ENTITIES`, tone: 'red' },
+        title: String(p.country || 'Country'),
+        facts: [
+          { label: 'SDN entities', value: Number(p.count || 0).toLocaleString() },
+          ...(ents.length ? [{ label: 'Listed names', value: ents.join('\n'), wide: true, code: true }] : []),
+        ],
+        source: 'OFAC Specially Designated Nationals',
+        coords: c,
+        actions: [
+          { label: 'OFAC SDN search', href: 'https://sanctionssearch.ofac.treas.gov/' },
+          satelliteView(c[0], c[1], 5),
+        ],
+        wide: true,
+      }));
+    });
+
     map.on('click', 'panoramax-pics', e => {
       const p = e.features?.[0]?.properties;
       if (!p?.id) return;
@@ -3845,6 +3967,30 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       ? d.windy_webcams.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, ts: p.updated ? Date.parse(p.updated) : undefined } })) : []);
   }, [mapReady, (data as any).windy_webcams, (activeLayers as any).webcams, setGeo]);
 
+  // UKMTO maritime incidents — ts already epoch-ms from the route.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('ukmto', al.ukmto && d.ukmto_incidents
+      ? d.ukmto_incidents.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, place_short: String(p.place || '').slice(0, 42), ts: p.ts ?? undefined } })) : []);
+  }, [mapReady, (data as any).ukmto_incidents, (activeLayers as any).ukmto, setGeo]);
+
+  // Travel advisories — one centroid dot per country, ts from latest item.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('advisories', al.advisories && d.advisory_countries
+      ? d.advisory_countries.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: { ...p, latest: p.latest ?? undefined, ts: p.latest?.ts ?? undefined } })) : []);
+  }, [mapReady, (data as any).advisory_countries, (activeLayers as any).advisories, setGeo]);
+
+  // OFAC SDN sanctions pressure — static rollup, no ts.
+  useEffect(() => {
+    const al = activeLayers as any;
+    const d = data as any;
+    setGeo('sanctions', al.sanctions && d.sanctioned_countries
+      ? d.sanctioned_countries.map((p: any) => ({ type: 'Feature' as const, geometry: { type: 'Point' as const, coordinates: [p.lng, p.lat] }, properties: p })) : []);
+  }, [mapReady, (data as any).sanctioned_countries, (activeLayers as any).sanctions, setGeo]);
+
   /* ── Time playback — scrub hides features newer than the cutoff ── */
   const TIME_LAYERS: Record<string, any[] | null> = {
     'eq-circles': null,
@@ -3866,6 +4012,10 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     'displacement-label': null,
     'webcams-dots': null,
     'webcams-label': null,
+    'ukmto-dots': null,
+    'ukmto-label': null,
+    'advisory-dots': null,
+    'advisory-label': null,
     'launches-dots': null,
     'launches-label': null,
     'ship-dots': null,
@@ -4120,6 +4270,9 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['ucdp-dots','ucdp-label'], (activeLayers as any).ucdp);
     setVis(['displacement-dots','displacement-label'], (activeLayers as any).displacement);
     setVis(['webcams-dots','webcams-label'], (activeLayers as any).webcams);
+    setVis(['ukmto-dots','ukmto-label'], (activeLayers as any).ukmto);
+    setVis(['advisory-dots','advisory-label'], (activeLayers as any).advisories);
+    setVis(['sanctions-dots','sanctions-label'], (activeLayers as any).sanctions);
     setVis(['panoramax-lines','panoramax-pics','mapillary-seq','mapillary-imgs'], (activeLayers as any).streetlevel);
     setVis(['maritime-glow','maritime-dots','maritime-label'], activeLayers.maritime);
     setVis(['choke-glow','choke-dots','choke-label'], activeLayers.maritime);

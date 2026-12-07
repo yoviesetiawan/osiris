@@ -86,6 +86,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'maritime', label: 'Maritime / Naval', dataKey: 'maritime_ships,maritime_ports,maritime_chokepoints' },
       { key: 'sdk_sea', label: 'Maritime Lines', dataKey: 'sdk_entities' },
       { key: 'portwatch', label: 'PortWatch Chokepoints', description: 'IMF · daily vessel transits · Malacca/Sunda/Lombok', dataKey: 'pw_chokepoints' },
+      { key: 'ukmto', label: 'UKMTO Incidents', description: 'Maritime security reports · Hormuz/Red Sea/global', dataKey: 'ukmto_incidents' },
     ],
   },
   {
@@ -141,6 +142,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'airquality', label: 'Air Quality', description: 'US AQI · CAMS grid + OpenAQ monitors', dataKey: 'aq_points' },
       { key: 'disease', label: 'Disease Outbreaks', description: 'WHO DON · geocoded events', dataKey: 'don_events' },
       { key: 'displacement', label: 'Displacement', description: 'IOM DTM · refugee flows', dataKey: 'dtm_events' },
+      { key: 'advisories', label: 'Travel Advisories', description: 'US State Dept · Level 1-4 per country', dataKey: 'advisory_countries' },
       { key: 'trafficlive', label: 'Traffic (Live)', description: 'TomTom flow · real congestion · z8+', dataKey: '' },
     ],
   },
@@ -160,6 +162,7 @@ const LAYER_GROUPS: LayerGroupDef[] = [
       { key: 'alert_pins', label: 'Live Alert Pins', dataKey: 'alert_pins' },
       { key: 'gdelt_events', label: 'GDELT Events', dataKey: 'gdelt_events' },
       { key: 'ucdp', label: 'Armed Conflict', description: 'UCDP · georeferenced events + casualties', dataKey: 'ucdp_events' },
+      { key: 'sanctions', label: 'Sanctions Pressure', description: 'OFAC SDN · listed entities per country', dataKey: 'sanctioned_countries' },
     ],
   },
   {

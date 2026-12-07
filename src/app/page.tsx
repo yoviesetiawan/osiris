@@ -18,6 +18,7 @@ import { collectEntities, searchEntities, type EntityHit } from '@/lib/entity-se
 import { ALERT_RULES, DEFAULT_RULE_IDS, evalRules, type AlertHit } from '@/lib/alert-rules';
 import AlertToasts from '@/components/AlertToasts';
 import TimeScrubber from '@/components/TimeScrubber';
+import BreakingNewsBanner from '@/components/BreakingNewsBanner';
 import type { TransitStatus } from '@/lib/transit-layer';
 import type { TrafficStatus } from '@/lib/traffic-layer';
 import { decodeNeBorders } from '@/lib/ne-borders';
@@ -603,6 +604,10 @@ export default function Dashboard() {
     displacement: false,
     /* Windy webcams — viewport-scoped clusters (api/webcams, needs WINDY_API_KEY). */
     webcams: false,
+    /* WorldMonitor batch 2 — UKMTO incidents, travel advisories, OFAC sanctions. */
+    ukmto: false,
+    advisories: false,
+    sanctions: false,
     /* Panoramax street-level photo coverage — self-loading vector tiles. */
     streetlevel: false,
     global_incidents: true,
@@ -1492,6 +1497,15 @@ export default function Dashboard() {
     if ((activeLayers as any).displacement) {
       fetchEndpoint('/api/displacement', d => ({ dtm_events: d.events }));
     }
+    if ((activeLayers as any).ukmto) {
+      fetchEndpoint('/api/ukmto', d => ({ ukmto_incidents: d.incidents }));
+    }
+    if ((activeLayers as any).advisories) {
+      fetchEndpoint('/api/security-advisories', d => ({ advisory_countries: d.countries }));
+    }
+    if ((activeLayers as any).sanctions) {
+      fetchEndpoint('/api/sanctions', d => ({ sanctioned_countries: d.countries }));
+    }
 
 
   }, [activeLayers]);
@@ -1583,6 +1597,15 @@ export default function Dashboard() {
     }
     if ((activeLayers as any).displacement) {
       intervals.push(setInterval(() => fetchEndpoint('/api/displacement', d => ({ dtm_events: d.events })), 12 * 3600000));
+    }
+    if ((activeLayers as any).ukmto) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/ukmto', d => ({ ukmto_incidents: d.incidents })), 40 * 60000));
+    }
+    if ((activeLayers as any).advisories) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/security-advisories', d => ({ advisory_countries: d.countries })), 6 * 3600000));
+    }
+    if ((activeLayers as any).sanctions) {
+      intervals.push(setInterval(() => fetchEndpoint('/api/sanctions', d => ({ sanctioned_countries: d.countries })), 24 * 3600000));
     }
     if ((activeLayers as any).launches) {
       intervals.push(setInterval(() => {
@@ -2003,6 +2026,12 @@ export default function Dashboard() {
 
       {/* ── Time playback — scrub temporal layers through time ── */}
       <TimeScrubber bounds={timeBounds} value={timeCutoff} onChange={setTimeCutoff} />
+
+      {/* ── Breaking news — rotates the gravest live items under the header ── */}
+      <BreakingNewsBanner
+        data={data}
+        onLocate={(lat, lng, options) => setFlyToLocation({ lat, lng, zoom: options?.zoom, alertId: options?.alertId, ts: Date.now() })}
+      />
 
       {/* ── OI: what the pointer is over on the globe ── */}
       {oiHover && !isMobile && (

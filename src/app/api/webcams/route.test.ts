@@ -55,7 +55,7 @@ describe('GET /api/webcams', () => {
     expect(d.webcams[0].cluster_size).toBe(3);
     expect(d.webcams[0].preview).toContain('img/p1');
     // z11 with a 15° span must step down — upstream cap at z11 is ~0.09° lng
-    const calledUrl = String(f.mock.calls[0][0]);
+    const calledUrl = String((f.mock.calls[0] as any[])[0]);
     expect(calledUrl).toContain('zoom=');
     expect(Number(calledUrl.match(/zoom=(\d+)/)?.[1])).toBeLessThan(11);
   });
