@@ -127,6 +127,25 @@ const BANYUWANGI_KETAPANG_VIEWERS: CctvCamera[] = [
   { id: 'bwi-cam-298', lat: -8.1781029, lng: 114.3829387, name: 'Double W Klatak Selatan', city: 'Banyuwangi', country: 'Indonesia', stream_url: '/api/cctv/banyuwangi-stream?cam=298&path=index.m3u8', stream_type: 'hls', external_url: 'https://live.banyuwangikab.go.id/cctv/298', source: 'Pemkab Banyuwangi CCTV' },
 ];
 
+/*
+ * Kota Denpasar's ATCS portal hotlink-protects /stream/{id}/ — 403 without
+ * the portal's own Referer, and its CORS allowlist is the portal origin — so
+ * the catalogue's direct playlists cannot play in a browser. The
+ * denpasar-stream relay asks server-side with the referer the portal
+ * expects, the same flow its own player uses. Rewritten here rather than in
+ * the generated catalogue so regenerating the catalogue keeps working.
+ */
+const DENPASAR_STREAM = /^https:\/\/atcs\.denpasarkota\.go\.id\/stream\/+([\w-]+)\/index\.m3u8$/i;
+
+export function relayDenpasarStreams(cams: CctvCamera[]): CctvCamera[] {
+  return cams.map(cam => {
+    const m = cam.stream_url?.match(DENPASAR_STREAM);
+    return m ? { ...cam, stream_url: `/api/cctv/denpasar-stream?cam=${m[1]}&path=index.m3u8` } : cam;
+  });
+}
+
+const INDONESIA_STATIC = relayDenpasarStreams(INDONESIA_VALIDATED_CAMERAS);
+
 export async function fetchIndonesiaCameras(): Promise<CctvCamera[]> {
   const [live, bali] = await Promise.all([
     fetchBanyuwangiCameras().catch(() => [] as CctvCamera[]),
@@ -134,7 +153,7 @@ export async function fetchIndonesiaCameras(): Promise<CctvCamera[]> {
   ]);
   const seen = new Set(live.map(c => c.id));
   const fallback = BANYUWANGI_KETAPANG_VIEWERS.filter(c => !seen.has(c.id));
-  const existing = new Set(INDONESIA_VALIDATED_CAMERAS.map(c => c.id));
+  const existing = new Set(INDONESIA_STATIC.map(c => c.id));
   const baliNew = bali.filter(c => !existing.has(c.id));
-  return [...INDONESIA_VALIDATED_CAMERAS, ...KETAPANG_GILIMANUK_OFFICIAL, ...fallback, ...live, ...baliNew];
+  return [...INDONESIA_STATIC, ...KETAPANG_GILIMANUK_OFFICIAL, ...fallback, ...live, ...baliNew];
 }
