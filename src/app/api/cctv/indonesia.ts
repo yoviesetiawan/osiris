@@ -146,14 +146,119 @@ export function relayDenpasarStreams(cams: CctvCamera[]): CctvCamera[] {
 
 const INDONESIA_STATIC = relayDenpasarStreams(INDONESIA_VALIDATED_CAMERAS);
 
+/*
+ * The ATCS Denpasar portal is a Next.js app whose public viewer calls a
+ * public API at /api/v3/pv/*. Its JS bundle ships the x-client-id/secret it
+ * uses, so the same headers work server-side. The device list grows over
+ * time (panoramic twins, new junctions) beyond the generated catalogue, so
+ * cameras missing from the static set are fetched at runtime and get the
+ * same relayed stream_url as catalogued ones.
+ */
+export const DENPASAR_API_URL = 'https://atcs.denpasarkota.go.id/api/v3/pv';
+export const DENPASAR_VIEWER_URL = 'https://atcs.denpasarkota.go.id/streaming';
+const DENPASAR_CLIENT_HEADERS = {
+  'User-Agent': 'TALOS/1.0 (+https://osirisai.live)',
+  'x-client-id': 'a194e6ae-d4dd-4b62-a0ac-388922f09303',
+  'x-client-secret': 'f430fde38a031fb657a2a7d6f84644a9aed767a4c22314d4b7c565648acc2396',
+  Accept: 'application/json',
+};
+const DENPASAR_CAM_KEY = /^[A-Z0-9][A-Z0-9-]{0,60}$/i;
+const DENPASAR_BOUNDS = { minLat: -8.9, maxLat: -8.5, minLng: 115.0, maxLng: 115.4 };
+
+/** One device row of the public ATCS Denpasar API (only the fields we read). */
+export interface DenpasarDeviceRow {
+  id_device?: number | string | null;
+  id_lokasi?: number | string | null;
+  nama?: string | null;
+  name_proxy_cam?: string | null;
+  is_active?: boolean | null;
+}
+
+/** One location row — devices carry id_lokasi, coordinates live here. */
+export interface DenpasarLokasiRow {
+  id_lokasi?: number | string | null;
+  nama_lokasi?: string | null;
+  ket_lokasi?: string | null;
+  lat_lokasi?: number | string | null;
+  lon_lokasi?: number | string | null;
+}
+
+/** Rows come back under { data: [...] }. Exported for tests. */
+export function readDenpasarRows<T>(body: unknown): T[] {
+  const data = (body as { data?: unknown } | null)?.data;
+  return Array.isArray(data) ? (data as T[]) : [];
+}
+
+/** Map one device + its location row to a relayed camera marker. Exported for tests. */
+export function mapDenpasarDevice(
+  row: DenpasarDeviceRow,
+  loc: DenpasarLokasiRow | undefined,
+  seenKeys: ReadonlySet<string>,
+): CctvCamera[] {
+  const id = Number(row?.id_device);
+  const key = String(row?.name_proxy_cam ?? '').trim();
+  const lat = Number(loc?.lat_lokasi);
+  const lng = Number(loc?.lon_lokasi);
+  if (!Number.isInteger(id) || id <= 0) return [];
+  if (row?.is_active !== true) return [];
+  if (!DENPASAR_CAM_KEY.test(key) || seenKeys.has(key)) return [];
+  if (!(lat > DENPASAR_BOUNDS.minLat && lat < DENPASAR_BOUNDS.maxLat && lng > DENPASAR_BOUNDS.minLng && lng < DENPASAR_BOUNDS.maxLng)) return [];
+  const name = String(row?.nama ?? loc?.nama_lokasi ?? '').replace(/\s+/g, ' ').trim() || `ATCS Denpasar ${id}`;
+  return [{
+    id: `dps-atcs-${id}`,
+    lat: Math.round(lat * 1e6) / 1e6,
+    lng: Math.round(lng * 1e6) / 1e6,
+    name,
+    city: 'Denpasar',
+    country: 'Indonesia',
+    stream_url: `/api/cctv/denpasar-stream?cam=${key}&path=index.m3u8`,
+    stream_type: 'hls',
+    external_url: DENPASAR_VIEWER_URL,
+    source: 'ATCS Kota Denpasar (Dishub Denpasar)',
+  }];
+}
+
+async function fetchDenpasarApi(path: string): Promise<unknown[]> {
+  const get = async (page: number) => {
+    const res = await fetch(`${DENPASAR_API_URL}/${path}?page=${page}`, { headers: DENPASAR_CLIENT_HEADERS, signal: AbortSignal.timeout(10000) });
+    if (!res.ok) throw new Error(`ATCS Denpasar ${path} HTTP ${res.status}`);
+    return res.json();
+  };
+  const first = await get(1);
+  const rows = readDenpasarRows(first);
+  const pages = Math.min(Math.max(Number((first as { meta?: { pages?: number } })?.meta?.pages) || 1, 1), 12);
+  const rest = await Promise.all(Array.from({ length: pages - 1 }, (_, i) => get(i + 2).catch(() => null)));
+  for (const body of rest) rows.push(...readDenpasarRows(body));
+  return rows;
+}
+
+/** Extra ATCS Denpasar cameras the generated catalogue does not list yet. */
+async function fetchDenpasarExtraCameras(): Promise<CctvCamera[]> {
+  try {
+    const [devices, lokasi] = await Promise.all([fetchDenpasarApi('device'), fetchDenpasarApi('lokasi')]);
+    const locById = new Map((lokasi as DenpasarLokasiRow[]).map(l => [Number(l?.id_lokasi), l]));
+    const seenKeys = new Set(
+      INDONESIA_STATIC
+        .map(c => c.stream_url?.match(/denpasar-stream\?cam=([\w-]+)/i)?.[1])
+        .filter((k): k is string => !!k),
+    );
+    return (devices as DenpasarDeviceRow[]).flatMap(d => mapDenpasarDevice(d, locById.get(Number(d?.id_lokasi)), seenKeys));
+  } catch (e) {
+    console.warn('[TALOS] ATCS Denpasar public API unavailable — static catalogue only:', e instanceof Error ? e.message : e);
+    return [];
+  }
+}
+
 export async function fetchIndonesiaCameras(): Promise<CctvCamera[]> {
-  const [live, bali] = await Promise.all([
+  const [live, bali, denpasar] = await Promise.all([
     fetchBanyuwangiCameras().catch(() => [] as CctvCamera[]),
     fetchBaliCameras().catch(() => [] as CctvCamera[]),
+    fetchDenpasarExtraCameras(),
   ]);
   const seen = new Set(live.map(c => c.id));
   const fallback = BANYUWANGI_KETAPANG_VIEWERS.filter(c => !seen.has(c.id));
   const existing = new Set(INDONESIA_STATIC.map(c => c.id));
   const baliNew = bali.filter(c => !existing.has(c.id));
-  return [...INDONESIA_STATIC, ...KETAPANG_GILIMANUK_OFFICIAL, ...fallback, ...live, ...baliNew];
+  const denpasarNew = denpasar.filter(c => !existing.has(c.id));
+  return [...INDONESIA_STATIC, ...KETAPANG_GILIMANUK_OFFICIAL, ...fallback, ...live, ...baliNew, ...denpasarNew];
 }
