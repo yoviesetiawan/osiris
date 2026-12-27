@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BALI_SATU_DATA_CAMERAS } from './bali.generated';
-import { attachLivePlayers, bulelengMarkersToCameras, mapBaliCamera, mergeBulelengCameras, readBaliRows, readBulelengMarkers } from './bali';
+import { BALI_EXTRA_CAMERAS, attachLivePlayers, bulelengMarkersToCameras, mapBaliCamera, mapJembranaCamera, mapPunggulCamera, mergeBulelengCameras, mergeJembranaCameras, readBaliRows, readBulelengMarkers, readJembranaRows, readPunggulRows } from './bali';
 import type { CctvCamera } from './types';
 
 afterEach(() => {
@@ -132,5 +132,126 @@ describe('Bali public CCTV catalogue', () => {
     expect(readBaliRows({ data: { '297': row } })).toEqual([row]);
     expect(readBaliRows({ data: [row] })).toEqual([row]);
     expect(readBaliRows({ data: null })).toEqual([]);
+  });
+
+  it('maps Desa Punggul map-data rows as directly playable HLS cameras', () => {
+    const rows = mapPunggulCamera({
+      type: 'cctv',
+      id: 11,
+      name: 'Camera 11',
+      location_name: 'PAUD - Depan Gerbang Masuk',
+      latitude: '-8.50427118',
+      longitude: '115.22158486',
+      status: 'online',
+      is_streaming: true,
+      hls_url: 'https://stream.punggul.desa.id/camera11/index.m3u8',
+      public_url: 'https://cctv.punggul.desa.id/cctv/camera-11',
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: 'bali-punggul-11',
+      name: 'PAUD - Depan Gerbang Masuk',
+      city: 'Badung',
+      external_url: 'https://cctv.punggul.desa.id/cctv/camera-11',
+      stream_url: 'https://stream.punggul.desa.id/camera11/index.m3u8',
+      stream_type: 'hls',
+      source: 'CCTV Desa Punggul (Pemdes Punggul)',
+    });
+  });
+
+  it('keeps Punggul markers without a stream when the camera is not streaming', () => {
+    const base = {
+      type: 'cctv',
+      id: 6,
+      location_name: 'Banjar Trinadi',
+      latitude: -8.50272862,
+      longitude: 115.21885848,
+      status: 'online',
+      is_streaming: true,
+      hls_url: 'https://stream.punggul.desa.id/camera6/index.m3u8',
+    };
+    const offline = mapPunggulCamera({ ...base, status: 'offline', is_streaming: false });
+    expect(offline).toHaveLength(1);
+    expect(offline[0].stream_url).toBeUndefined();
+    expect(offline[0].external_url).toMatch(/^https:\/\/cctv\.punggul\.desa\.id/);
+    expect(mapPunggulCamera({ ...base, hls_url: 'https://evil.example/camera6/index.m3u8' })[0].stream_url).toBeUndefined();
+    expect(mapPunggulCamera({ ...base, type: 'facility' })).toHaveLength(0);
+    expect(mapPunggulCamera({ ...base, latitude: -9.2 })).toHaveLength(0);
+  });
+
+  it('reads Punggul rows from the cctvs payload only', () => {
+    const row = { type: 'cctv', id: 1 };
+    expect(readPunggulRows({ cctvs: [row, { type: 'facility', id: 2 }] })).toHaveLength(2);
+    expect(readPunggulRows({ cctvs: null })).toEqual([]);
+    expect(readPunggulRows({})).toEqual([]);
+  });
+
+  it('maps Jembrana rows as iframe-embedded go2rtc cameras', () => {
+    const rows = mapJembranaCamera({
+      id: 1,
+      name: 'Perempatan Sudirman',
+      latitude: '-8.35827500',
+      longitude: '114.63566600',
+      stream_key: 'jembrana-1',
+    });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      id: 'bali-jembrana-1',
+      name: 'Perempatan Sudirman',
+      city: 'Jembrana',
+      external_url: 'https://api-cctv.jembranakab.go.id/stream.html?src=jembrana-1',
+      stream_url: 'https://api-cctv.jembranakab.go.id/stream.html?src=jembrana-1',
+      stream_type: 'iframe',
+      source: 'CCTV Diskominfo Jembrana',
+    });
+  });
+
+  it('drops Jembrana rows with bad keys or out-of-Bali coordinates', () => {
+    const base = { id: 3, name: 'X', latitude: -8.35, longitude: 114.6, stream_key: 'jembrana-3' };
+    expect(mapJembranaCamera({ ...base, stream_key: 'https://evil.example' })).toHaveLength(0);
+    expect(mapJembranaCamera({ ...base, stream_key: '' })).toHaveLength(0);
+    expect(mapJembranaCamera({ ...base, latitude: -9.5 })).toHaveLength(0);
+    expect(mapJembranaCamera({ ...base, id: 0 })).toHaveLength(0);
+  });
+
+  it('lets live Jembrana pins supersede province pins within 2km', () => {
+    const province = mapBaliCamera({
+      cctv_id: 302,
+      lat: -8.356737,
+      lng: 114.624774,
+      ch_id: 'perempatan-sudirman',
+      ch_name: 'Perempatan Sudirman',
+      streaming_url: 'https://transcode.baliprov.go.id/cctv-player.html?id=perempatan-sudirman',
+    });
+    const far = mapBaliCamera({
+      cctv_id: 400,
+      lat: -8.5,
+      lng: 114.9,
+      ch_id: 'other-cam',
+      ch_name: 'Far Away Cam',
+      streaming_url: 'https://transcode.baliprov.go.id/cctv-player.html?id=other-cam',
+    });
+    const regency = mapJembranaCamera({ id: 1, name: 'Perempatan Sudirman', latitude: -8.358275, longitude: 114.635666, stream_key: 'jembrana-1' });
+    const merged = mergeJembranaCameras([...province, ...far], regency);
+    expect(merged.map(c => c.id)).toEqual(['bali-jembrana-1', 'bali-cctv-400']);
+  });
+
+  it('reads Jembrana rows from a bare array payload only', () => {
+    const row = { id: 1, stream_key: 'jembrana-1' };
+    expect(readJembranaRows([row])).toEqual([row]);
+    expect(readJembranaRows({ data: [row] })).toEqual([]);
+    expect(readJembranaRows(null)).toEqual([]);
+  });
+
+  it('carries the Bukit Jimbaran weather webcam as a Badung channel-embed pin', () => {
+    const cam = BALI_EXTRA_CAMERAS.find(c => c.id === 'bali-jimbaran-weather');
+    expect(cam).toBeDefined();
+    expect(cam).toMatchObject({ city: 'Badung', country: 'Indonesia', stream_type: 'iframe' });
+    expect(cam!.stream_url).toMatch(/^https:\/\/www\.youtube-nocookie\.com\/embed\/live_stream\?channel=UC[a-zA-Z0-9_-]{20,}/);
+    expect(cam!.external_url).toMatch(/^https:\/\//);
+    expect(cam!.lat).toBeGreaterThan(-8.95);
+    expect(cam!.lat).toBeLessThan(-7.95);
+    expect(cam!.lng).toBeGreaterThan(114.35);
+    expect(cam!.lng).toBeLessThan(115.85);
   });
 });
