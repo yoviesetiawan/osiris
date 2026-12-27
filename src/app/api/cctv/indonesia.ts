@@ -153,6 +153,12 @@ const INDONESIA_STATIC = relayDenpasarStreams(INDONESIA_VALIDATED_CAMERAS);
  * time (panoramic twins, new junctions) beyond the generated catalogue, so
  * cameras missing from the static set are fetched at runtime and get the
  * same relayed stream_url as catalogued ones.
+ *
+ * About half of the API's is_active devices have no stream up at any time —
+ * the MediaMTX upstream answers them 404 or not at all — so each new key's
+ * playlist is probed before its stream_url is attached. A pin whose stream
+ * is off stays on the map as a link to the official viewer instead of a
+ * preview tile that only reads UPSTREAM OFFLINE.
  */
 export const DENPASAR_API_URL = 'https://atcs.denpasarkota.go.id/api/v3/pv';
 export const DENPASAR_VIEWER_URL = 'https://atcs.denpasarkota.go.id/streaming';
@@ -232,6 +238,19 @@ async function fetchDenpasarApi(path: string): Promise<unknown[]> {
   return rows;
 }
 
+/** True when the upstream MediaMTX serves this key's master playlist. Exported for tests. */
+export async function denpasarUpstreamPlays(key: string): Promise<boolean> {
+  try {
+    const res = await fetch(`https://atcs.denpasarkota.go.id/stream/${key}/index.m3u8`, {
+      headers: { 'User-Agent': DENPASAR_CLIENT_HEADERS['User-Agent'], Referer: DENPASAR_VIEWER_URL },
+      signal: AbortSignal.timeout(6000),
+    });
+    return res.ok && (await res.text()).startsWith('#EXTM3U');
+  } catch {
+    return false;
+  }
+}
+
 /** Extra ATCS Denpasar cameras the generated catalogue does not list yet. */
 async function fetchDenpasarExtraCameras(): Promise<CctvCamera[]> {
   try {
@@ -242,7 +261,18 @@ async function fetchDenpasarExtraCameras(): Promise<CctvCamera[]> {
         .map(c => c.stream_url?.match(/denpasar-stream\?cam=([\w-]+)/i)?.[1])
         .filter((k): k is string => !!k),
     );
-    return (devices as DenpasarDeviceRow[]).flatMap(d => mapDenpasarDevice(d, locById.get(Number(d?.id_lokasi)), seenKeys));
+    const cams = (devices as DenpasarDeviceRow[]).flatMap(d => mapDenpasarDevice(d, locById.get(Number(d?.id_lokasi)), seenKeys));
+    const queue = [...cams];
+    await Promise.all(Array.from({ length: Math.min(10, cams.length) }, async () => {
+      for (let cam = queue.shift(); cam; cam = queue.shift()) {
+        const key = cam.stream_url?.match(/cam=([\w-]+)/)?.[1];
+        if (!key || !(await denpasarUpstreamPlays(key))) {
+          delete cam.stream_url;
+          delete cam.stream_type;
+        }
+      }
+    }));
+    return cams;
   } catch (e) {
     console.warn('[TALOS] ATCS Denpasar public API unavailable — static catalogue only:', e instanceof Error ? e.message : e);
     return [];

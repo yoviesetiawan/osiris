@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { INDONESIA_VALIDATED_CAMERAS } from './indonesia.generated';
-import { fetchIndonesiaCameras, mapDenpasarDevice, readDenpasarRows } from './indonesia';
+import { denpasarUpstreamPlays, fetchIndonesiaCameras, mapDenpasarDevice, readDenpasarRows } from './indonesia';
 
 describe('Indonesian public CCTV catalogue', () => {
   it('contains validated browser-playable cameras across Indonesia', () => {
@@ -76,5 +76,26 @@ describe('Indonesian public CCTV catalogue', () => {
     expect(readDenpasarRows({ cctvs: [row] })).toEqual([]);
     expect(readDenpasarRows([row])).toEqual([]);
     expect(readDenpasarRows(null)).toEqual([]);
+  });
+
+  describe('denpasarUpstreamPlays', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('is true only when the upstream playlist answers #EXTM3U', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response('#EXTM3U\n#EXT-X-VERSION:3', { status: 200 })));
+      await expect(denpasarUpstreamPlays('A003GUNUNGSALAKPTZ')).resolves.toBe(true);
+      const req = vi.mocked(fetch).mock.calls[0];
+      expect(String(req[0])).toBe('https://atcs.denpasarkota.go.id/stream/A003GUNUNGSALAKPTZ/index.m3u8');
+      expect((req[1]?.headers as Record<string, string>)?.Referer).toBe('https://atcs.denpasarkota.go.id/streaming');
+    });
+
+    it('is false on a dead upstream or a non-playlist body', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response('404 page not found', { status: 404 })));
+      await expect(denpasarUpstreamPlays('DEADKEY')).resolves.toBe(false);
+      vi.mocked(fetch).mockResolvedValue(new Response('<html></html>', { status: 200 }));
+      await expect(denpasarUpstreamPlays('NOTHLS')).resolves.toBe(false);
+      vi.mocked(fetch).mockRejectedValue(new Error('timeout'));
+      await expect(denpasarUpstreamPlays('HANGS')).resolves.toBe(false);
+    });
   });
 });
