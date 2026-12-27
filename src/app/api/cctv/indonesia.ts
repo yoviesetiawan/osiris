@@ -155,10 +155,11 @@ const INDONESIA_STATIC = relayDenpasarStreams(INDONESIA_VALIDATED_CAMERAS);
  * same relayed stream_url as catalogued ones.
  *
  * About half of the API's is_active devices have no stream up at any time —
- * the MediaMTX upstream answers them 404 or not at all — so each new key's
- * playlist is probed before its stream_url is attached. A pin whose stream
- * is off stays on the map as a link to the official viewer instead of a
- * preview tile that only reads UPSTREAM OFFLINE.
+ * the MediaMTX upstream answers them 404 or not at all — so every relayed
+ * key's playlist is probed before its stream_url survives (see
+ * gateDenpasarStreams). A pin whose stream is off stays on the map as a
+ * link to the official viewer instead of a preview tile that only reads
+ * UPSTREAM OFFLINE.
  */
 export const DENPASAR_API_URL = 'https://atcs.denpasarkota.go.id/api/v3/pv';
 export const DENPASAR_VIEWER_URL = 'https://atcs.denpasarkota.go.id/streaming';
@@ -261,22 +262,25 @@ async function fetchDenpasarExtraCameras(): Promise<CctvCamera[]> {
         .map(c => c.stream_url?.match(/denpasar-stream\?cam=([\w-]+)/i)?.[1])
         .filter((k): k is string => !!k),
     );
-    const cams = (devices as DenpasarDeviceRow[]).flatMap(d => mapDenpasarDevice(d, locById.get(Number(d?.id_lokasi)), seenKeys));
-    const queue = [...cams];
-    await Promise.all(Array.from({ length: Math.min(10, cams.length) }, async () => {
-      for (let cam = queue.shift(); cam; cam = queue.shift()) {
-        const key = cam.stream_url?.match(/cam=([\w-]+)/)?.[1];
-        if (!key || !(await denpasarUpstreamPlays(key))) {
-          delete cam.stream_url;
-          delete cam.stream_type;
-        }
-      }
-    }));
-    return cams;
+    return (devices as DenpasarDeviceRow[]).flatMap(d => mapDenpasarDevice(d, locById.get(Number(d?.id_lokasi)), seenKeys));
   } catch (e) {
     console.warn('[TALOS] ATCS Denpasar public API unavailable — static catalogue only:', e instanceof Error ? e.message : e);
     return [];
   }
+}
+
+/** Every camera pointing at the Denpasar relay whose upstream answers its playlist keeps its stream. */
+async function gateDenpasarStreams(cams: CctvCamera[]): Promise<void> {
+  const queue = cams.filter(c => c.stream_url?.includes('denpasar-stream'));
+  await Promise.all(Array.from({ length: Math.min(16, queue.length) }, async () => {
+    for (let cam = queue.shift(); cam; cam = queue.shift()) {
+      const key = cam.stream_url?.match(/cam=([\w-]+)/)?.[1];
+      if (!key || !(await denpasarUpstreamPlays(key))) {
+        delete cam.stream_url;
+        delete cam.stream_type;
+      }
+    }
+  }));
 }
 
 export async function fetchIndonesiaCameras(): Promise<CctvCamera[]> {
@@ -290,5 +294,7 @@ export async function fetchIndonesiaCameras(): Promise<CctvCamera[]> {
   const existing = new Set(INDONESIA_STATIC.map(c => c.id));
   const baliNew = bali.filter(c => !existing.has(c.id));
   const denpasarNew = denpasar.filter(c => !existing.has(c.id));
-  return [...INDONESIA_STATIC, ...KETAPANG_GILIMANUK_OFFICIAL, ...fallback, ...live, ...baliNew, ...denpasarNew];
+  const cams = [...INDONESIA_STATIC, ...KETAPANG_GILIMANUK_OFFICIAL, ...fallback, ...live, ...baliNew, ...denpasarNew];
+  await gateDenpasarStreams(cams);
+  return cams;
 }
