@@ -29,8 +29,10 @@ describe('progressive camera catalogue', () => {
     const onError = vi.fn();
     const stop = loadCameraCatalog(vi.fn(), onError);
     await vi.advanceTimersByTimeAsync(120_000);
-    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(fetcher).toHaveBeenCalledTimes(9);
     expect(onError).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(fetcher).toHaveBeenCalledTimes(16);
     stop();
   });
 

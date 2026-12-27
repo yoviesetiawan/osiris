@@ -637,8 +637,10 @@ const PAGED_REGION_BUDGET_MS = 30_000;
    the date on each of its ~820 pictures. Missouri waits up to 8s on each
    streaming server that does not answer. Madrid reads the date on each of its
    ~360 pictures, and Seattle and Semarang ask for each of their ~390 and ~75
-   playlists. */
-const SLOW_REGIONS = new Set(['florida', 'georgia', 'queensland', 'japan-rivers', 'austin', 'missouri', 'madrid', 'seattle', 'semarang']);
+   playlists. Indonesia fans out to Bali Satu Data (a dead transcode host that
+   holds a 15s timeout), Punggul, Jembrana and the paginated ATCS Denpasar API,
+   which together can take past 12s on a cold start. */
+const SLOW_REGIONS = new Set(['florida', 'georgia', 'queensland', 'japan-rivers', 'austin', 'missouri', 'madrid', 'seattle', 'semarang', 'indonesia']);
 
 /**
  * Regions are fetched a few at a time, not all forty-eight at once.

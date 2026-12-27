@@ -30,9 +30,13 @@ export function loadCameraCatalog(onBatch: (cameras: CatalogCamera[]) => void, o
       if (controller.signal.aborted) return;
       onError();
     }
-    // Three attempts total, with backoff. No endless retries against dead feeds.
-    if (remaining.length && attempts < 3 && !controller.signal.aborted) {
-      timer = setTimeout(() => void load(remaining), attempts * 15_000);
+    /* Pending regions are still filling server-side — the fetch that missed
+       the response budget lands in the source cache a little later. Keep
+       asking for about four minutes so a slow region still reaches the map
+       without a reload, then stop: retries are cheap reads against the
+       server's cache, but dead feeds never resolve. */
+    if (remaining.length && attempts < 16 && !controller.signal.aborted) {
+      timer = setTimeout(() => void load(remaining), 15_000);
     }
   };
   void load(['all']);
